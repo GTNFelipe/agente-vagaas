@@ -254,6 +254,7 @@ def test_gerar_queries_do_perfil_e_orquestrador(
     monkeypatch.setattr("agente_vagas.scrapers.orquestrador.buscar_programathor", lambda: [])
     monkeypatch.setattr("agente_vagas.scrapers.orquestrador.buscar_github_issues", MagicMock(return_value=[]))
     monkeypatch.setattr("agente_vagas.scrapers.orquestrador.buscar_rss_feed", lambda: [])
+    monkeypatch.setattr("agente_vagas.scrapers.orquestrador.coletar_apis_gratuitas", lambda: [])
 
     repo_cota = InMemoryRepositorioCotaSerpApi()
     cota = GerenciadorCotaSerpApi([], repo_cota)
@@ -278,7 +279,8 @@ def test_gerar_queries_do_perfil_e_orquestrador(
         descricao="PJ, 100% remoto, uso de IA Generativa e React.",
         fonte="Google Jobs",
     )
-    google_mock = MagicMock(return_value=[vaga_sem_ia, vaga_google])
+    vaga_duplicada = vaga_google.model_copy(update={"link": "https://gupy.io/ai/1?utm_source=linkedin"})
+    google_mock = MagicMock(return_value=[vaga_sem_ia, vaga_google, vaga_duplicada])
     cota_mock = MagicMock()
     cota_mock.pode_executar_busca_hoje.return_value = (True, 0, 2)
     monkeypatch.setattr("agente_vagas.scrapers.orquestrador.buscar_google_jobs", google_mock)

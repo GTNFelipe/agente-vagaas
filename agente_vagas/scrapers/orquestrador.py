@@ -7,6 +7,7 @@ import re
 
 from agente_vagas.core.constantes import REPOSITORIOS_GITHUB_ALVO
 from agente_vagas.core.datas import hoje_brasilia
+from agente_vagas.core.seguranca import normalizar_texto, normalizar_url
 from agente_vagas.dominio.modelos import PerfilCandidato, VagaColetada
 from agente_vagas.scrapers.cota_serpapi import GerenciadorCotaSerpApi
 from agente_vagas.scrapers.filtros import vaga_menciona_ia, vaga_passa_filtros
@@ -17,6 +18,7 @@ from agente_vagas.scrapers.fontes import (
     buscar_programathor,
     buscar_rss_feed,
 )
+from agente_vagas.scrapers.fontes_apis_gratuitas import coletar_apis_gratuitas
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +47,26 @@ def gerar_queries_do_perfil(perfil: PerfilCandidato) -> list[str]:
             vistas.add(chave)
             queries.append(limpo)
     return queries or list(QUERIES_FALLBACK)
+
+
+def _deduplicar_vagas(vagas: list[VagaColetada]) -> list[VagaColetada]:
+    """Remove duplicatas em memoria entre fontes por link normalizado ou (titulo, empresa)."""
+    links_vistos: set[str] = set()
+    pares_vistos: set[tuple[str, str]] = set()
+    unicas: list[VagaColetada] = []
+    for vaga in vagas:
+        link_norm = normalizar_url(vaga.link)
+        par = (normalizar_texto(vaga.titulo), normalizar_texto(vaga.empresa))
+        if link_norm and link_norm in links_vistos:
+            continue
+        if par[0] and par[1] and par in pares_vistos:
+            continue
+        if link_norm:
+            links_vistos.add(link_norm)
+        if par[0] and par[1]:
+            pares_vistos.add(par)
+        unicas.append(vaga)
+    return unicas
 
 
 class OrquestradorScraping:
@@ -84,8 +106,15 @@ class OrquestradorScraping:
         coletadas.extend(buscar_programathor())
         coletadas.extend(buscar_github_issues(REPOSITORIOS_GITHUB_ALVO, github_token=self._github_token))
         coletadas.extend(buscar_rss_feed())
+        coletadas.extend(coletar_apis_gratuitas())
 
-        filtradas = [vaga for vaga in coletadas if vaga_passa_filtros(vaga)]
+        unicas = _deduplicar_vagas(coletadas)
+        filtradas = [vaga for vaga in unicas if vaga_passa_filtros(vaga)]
         filtradas.sort(key=vaga_menciona_ia, reverse=True)
-        logger.info("Scraping finalizado: %d coletada(s), %d elegivel(is).", len(coletadas), len(filtradas))
+        logger.info(
+            "Scraping finalizado: %d coletada(s), %d unica(s), %d elegivel(is).",
+            len(coletadas),
+            len(unicas),
+            len(filtradas),
+        )
         return filtradas

@@ -131,6 +131,8 @@ def test_fontes_google_programathor_e_linkedin(monkeypatch: pytest.MonkeyPatch) 
     sessao.get.return_value = MagicMock(status_code=200, content=html_pt.encode("utf-8"))
     vagas_pt = buscar_programathor(sessao=sessao)
     assert len(vagas_pt) == 1
+    assert vagas_pt[0].localizacao == "100% Remoto (Brasil)"
+    assert "Dev Backend" in vagas_pt[0].descricao
 
     html_li_busca = (
         '<ul><li><h3 class="base-search-card__title">Dev Python</h3>'
@@ -366,9 +368,19 @@ def test_cliente_telegram_erros_409_json_invalido_e_anexo_ok(tmp_path: Path) -> 
 
 
 def test_bootstrap_logging_e_relatorio_diario_cli(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    import logging
+    from logging.handlers import RotatingFileHandler
+
     log_path = tmp_path / "logs" / "bot.log"
     configurar_logging(arquivo_log=log_path)
-    assert log_path.exists()
+    try:
+        assert log_path.exists()
+    finally:
+        root_logger = logging.getLogger()
+        for handler in list(root_logger.handlers):
+            if isinstance(handler, RotatingFileHandler) and Path(handler.baseFilename).resolve() == log_path.resolve():
+                root_logger.removeHandler(handler)
+                handler.close()
     resetar_cliente_supabase()
     monkeypatch.setattr("agente_vagas.bootstrap.obter_cliente_supabase", MagicMock(return_value=MagicMock()))
     monkeypatch.setattr(

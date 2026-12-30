@@ -98,17 +98,26 @@ def buscar_rss_feed(
                 logger.warning("RSS '%s' retornou HTTP %s.", url, resp.status_code)
                 continue
             raiz = ET.fromstring(resp.content)
-            for item in raiz.findall(".//item")[:5]:
-                titulo = (item.findtext("title") or "Vaga Tech").strip()
+            for item in raiz.findall(".//item")[:15]:
+                titulo_bruto = (item.findtext("title") or "Vaga Tech").strip()
+                empresa = "Portal Remoto / RSS"
+                titulo = titulo_bruto
+                if ": " in titulo_bruto:
+                    possivel_empresa, possivel_titulo = titulo_bruto.split(": ", 1)
+                    if possivel_empresa.strip() and possivel_titulo.strip():
+                        empresa = possivel_empresa.strip()
+                        titulo = possivel_titulo.strip()
                 link = (item.findtext("link") or "").strip()
-                descricao = (item.findtext("description") or "").strip()
+                desc_bruta = (item.findtext("description") or "").strip()
+                descricao = BeautifulSoup(desc_bruta, "html.parser").get_text(separator="\n", strip=True)[:3500]
                 vagas.append(
                     VagaColetada(
                         titulo=titulo,
-                        empresa="Portal Remotar / Web",
+                        empresa=empresa,
                         link=link,
                         descricao=descricao,
                         fonte="RSS Feed",
+                        localizacao="100% Remoto" if "remote" in url.lower() else "",
                     )
                 )
         except (ErroUrlInsegura, requests.RequestException, ET.ParseError, DefusedXmlException) as exc:
@@ -121,14 +130,15 @@ def _eh_card_programathor(classe: str | None) -> bool:
 
 
 def buscar_programathor(sessao: requests.Session | None = None) -> list[VagaColetada]:
-    """Coleta vagas publicas do portal Programathor."""
+    """Coleta vagas remotas publicas do portal Programathor preservando badges (PJ/CLT/stack)."""
     http = sessao or criar_sessao_http(retries=1)
     try:
-        resp = http.get("https://programathor.com.br/jobs", timeout=TIMEOUT_HTTP_PADRAO)
+        resp = http.get("https://programathor.com.br/jobs-city/remoto", timeout=TIMEOUT_HTTP_PADRAO)
     except requests.RequestException as exc:
         logger.warning("Erro ao buscar Programathor: %s", exc)
         return []
     if resp.status_code != 200:
+        logger.warning("Programathor retornou HTTP %s.", resp.status_code)
         return []
     soup = BeautifulSoup(resp.content, "html.parser")
     containers = soup.find_all("div", class_=_eh_card_programathor)
@@ -141,13 +151,15 @@ def buscar_programathor(sessao: requests.Session | None = None) -> list[VagaCole
         spans = container.find_all("span")
         titulo = titulo_tag.get_text(strip=True) if titulo_tag else "Vaga Dev"
         empresa = spans[0].get_text(strip=True) if spans else "Programathor Tech"
+        badges = container.get_text(separator=" | ", strip=True)
         vagas.append(
             VagaColetada(
                 titulo=titulo,
                 empresa=empresa,
                 link=f"https://programathor.com.br{link_tag['href']}",
-                descricao=f"{titulo} na empresa {empresa}. Vaga publica no Programathor.",
+                descricao=f"{titulo} na empresa {empresa}. Detalhes: {badges}",
                 fonte="Programathor",
+                localizacao="100% Remoto (Brasil)",
             )
         )
     return vagas
@@ -226,6 +238,7 @@ def buscar_linkedin_publico(
         logger.warning("Falha ao buscar LinkedIn para '%s': %s", keywords, exc)
         return []
     if resp.status_code != 200:
+        logger.warning("LinkedIn Guest retornou HTTP %s para '%s'.", resp.status_code, keywords)
         return []
     soup = BeautifulSoup(resp.text, "html.parser")
     vagas: list[VagaColetada] = []

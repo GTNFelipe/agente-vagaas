@@ -42,6 +42,12 @@ REPOSITORIOS_GITHUB_ALVO: tuple[str, ...] = (
     "backend-br/vagas",
     "frontendbr/vagas",
     "react-brasil/vagas",
+    "soujava/vagas-java",
 )
 
-URLS_RSS_PADRAO: tuple[str, ...] = ("https://remotar.com.br/feed/",)
+URLS_RSS_PADRAO: tuple[str, ...] = (
+    "https://weworkremotely.com/categories/remote-programming-jobs.rss",
+    "https://weworkremotely.com/categories/remote-full-stack-programming-jobs.rss",
+    "https://weworkremotely.com/categories/remote-back-end-programming-jobs.rss",
+    "https://weworkremotely.com/categories/remote-front-end-programming-jobs.rss",
+)
