@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 from agente_vagas.core.constantes import (
     MAX_ITENS_HISTORICO_POR_CONSULTA,
     TAMANHO_PAGINA_HISTORICO_PADRAO,
@@ -54,7 +56,7 @@ def extrair_titulo_e_empresa(texto_vaga: str) -> tuple[str, str]:
     return titulo, empresa
 
 
-def extrair_chat_id(mensagem: dict[str, object]) -> str:
+def extrair_chat_id(mensagem: Mapping[str, object]) -> str:
     """Extrai o chat_id de uma mensagem do Telegram."""
     chat = mensagem.get("chat")
     if not isinstance(chat, dict):

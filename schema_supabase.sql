@@ -76,10 +76,9 @@ CREATE TABLE public.curriculos_gerados (
     vaga_id UUID NOT NULL REFERENCES public.vagas(id) ON DELETE CASCADE,
     nome_arquivo TEXT NOT NULL,
     conteudo_json JSONB NOT NULL,
-    criado_em TIMESTAMPTZ(3) NOT NULL DEFAULT NOW()
+    criado_em TIMESTAMPTZ(3) NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_curriculos_vaga_id UNIQUE (vaga_id)
 );
-
-CREATE INDEX idx_curriculos_vaga_id ON public.curriculos_gerados (vaga_id);
 
 -- ------------------------------------------------------------------------------
 -- 5. TABELA: dossies_entrevista
@@ -89,10 +88,9 @@ CREATE TABLE public.dossies_entrevista (
     vaga_id UUID NOT NULL REFERENCES public.vagas(id) ON DELETE CASCADE,
     resumo_empresa TEXT NOT NULL DEFAULT '',
     conteudo_json JSONB NOT NULL,
-    criado_em TIMESTAMPTZ(3) NOT NULL DEFAULT NOW()
+    criado_em TIMESTAMPTZ(3) NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_dossies_vaga_id UNIQUE (vaga_id)
 );
-
-CREATE INDEX idx_dossies_vaga_id ON public.dossies_entrevista (vaga_id);
 
 -- ------------------------------------------------------------------------------
 -- 6. TABELA: cota_serpapi_diaria (Substitui serpapi_daily_tracker.json)
@@ -177,17 +175,15 @@ BEGIN
     WHERE id = v_vaga_id;
 
     IF p_conteudo_curriculo IS NOT NULL AND p_nome_arquivo_pdf IS NOT NULL THEN
-        IF NOT EXISTS (SELECT 1 FROM public.curriculos_gerados WHERE vaga_id = v_vaga_id) THEN
-            INSERT INTO public.curriculos_gerados (vaga_id, nome_arquivo, conteudo_json)
-            VALUES (v_vaga_id, p_nome_arquivo_pdf, p_conteudo_curriculo);
-        END IF;
+        INSERT INTO public.curriculos_gerados (vaga_id, nome_arquivo, conteudo_json)
+        VALUES (v_vaga_id, p_nome_arquivo_pdf, p_conteudo_curriculo)
+        ON CONFLICT (vaga_id) DO NOTHING;
     END IF;
 
     IF p_conteudo_dossie IS NOT NULL THEN
-        IF NOT EXISTS (SELECT 1 FROM public.dossies_entrevista WHERE vaga_id = v_vaga_id) THEN
-            INSERT INTO public.dossies_entrevista (vaga_id, resumo_empresa, conteudo_json)
-            VALUES (v_vaga_id, '', p_conteudo_dossie);
-        END IF;
+        INSERT INTO public.dossies_entrevista (vaga_id, resumo_empresa, conteudo_json)
+        VALUES (v_vaga_id, '', p_conteudo_dossie)
+        ON CONFLICT (vaga_id) DO NOTHING;
     END IF;
 
     RETURN v_vaga_id;

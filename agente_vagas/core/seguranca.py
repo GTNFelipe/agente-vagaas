@@ -19,6 +19,8 @@ class ErroUrlInsegura(ValueError):
 
 def _eh_ip_publico(endereco_ip: str) -> bool:
     ip = ipaddress.ip_address(endereco_ip)
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
     return not (
         ip.is_private
         or ip.is_loopback
@@ -29,43 +31,64 @@ def _eh_ip_publico(endereco_ip: str) -> bool:
     )
 
 
-def validar_url_publica(url: str) -> str:
-    """Valida esquema http/https e garante que o host resolve apenas para IPs publicos."""
-    url_limpa = url.strip()
+def _validar_esquema_e_host(url_limpa: str) -> tuple[str, int]:
     partes = urlsplit(url_limpa)
-    if partes.scheme.lower() not in {"http", "https"}:
+    esquema = partes.scheme.lower()
+    if esquema not in {"http", "https"}:
         raise ErroUrlInsegura(f"Esquema de URL nao permitido: {partes.scheme!r}.")
 
-    hostname = (partes.hostname or "").strip().lower()
+    hostname = (partes.hostname or "").strip().lower().rstrip(".")
     if not hostname:
         raise ErroUrlInsegura("URL sem hostname valido.")
-
     if hostname in HOSTS_BLOQUEADOS or hostname.endswith(SUFIXOS_HOST_BLOQUEADOS):
         raise ErroUrlInsegura(f"Host bloqueado pela politica de seguranca: {hostname}.")
 
+    porta_padrao = 443 if esquema == "https" else 80
+    return hostname, partes.port or porta_padrao
+
+
+def validar_resolucao_dns(hostname: str, porta: int) -> list[str]:
+    """Resolve hostname e garante que todos os enderecos retornados sao publicos."""
+    host_limpo = hostname.strip().lower().rstrip(".")
+    if not host_limpo:
+        raise ErroUrlInsegura("Host vazio para resolucao DNS.")
+    if host_limpo in HOSTS_BLOQUEADOS or host_limpo.endswith(SUFIXOS_HOST_BLOQUEADOS):
+        raise ErroUrlInsegura(f"Host bloqueado pela politica de seguranca: {host_limpo}.")
+
     try:
-        ipaddress.ip_address(hostname)
+        ipaddress.ip_address(host_limpo)
     except ValueError:
         pass
     else:
-        if not _eh_ip_publico(hostname):
-            raise ErroUrlInsegura(f"Endereco IP nao publico bloqueado: {hostname}.")
-        return url_limpa
+        if not _eh_ip_publico(host_limpo):
+            raise ErroUrlInsegura(f"Endereco IP nao publico bloqueado: {host_limpo}.")
+        return [host_limpo]
 
-    porta_padrao = 443 if partes.scheme.lower() == "https" else 80
     try:
-        resultados = socket.getaddrinfo(hostname, partes.port or porta_padrao, type=socket.SOCK_STREAM)
+        resultados = socket.getaddrinfo(host_limpo, porta, type=socket.SOCK_STREAM)
     except socket.gaierror as exc:
-        raise ErroUrlInsegura(f"Nao foi possivel resolver o host '{hostname}'.") from exc
+        raise ErroUrlInsegura(f"Nao foi possivel resolver o host '{host_limpo}'.") from exc
 
     if not resultados:
-        raise ErroUrlInsegura(f"Host '{hostname}' nao retornou enderecos IP.")
+        raise ErroUrlInsegura(f"Host '{host_limpo}' nao retornou enderecos IP.")
 
+    ips_validados: list[str] = []
+    vistos: set[str] = set()
     for info in resultados:
         ip_str = str(info[4][0])
         if not _eh_ip_publico(ip_str):
-            raise ErroUrlInsegura(f"Host '{hostname}' resolve para IP nao publico ({ip_str}).")
+            raise ErroUrlInsegura(f"Host '{host_limpo}' resolve para IP nao publico ({ip_str}).")
+        if ip_str not in vistos:
+            vistos.add(ip_str)
+            ips_validados.append(ip_str)
+    return ips_validados
 
+
+def validar_url_publica(url: str) -> str:
+    """Valida esquema http/https e garante que o host resolve apenas para IPs publicos."""
+    url_limpa = url.strip()
+    hostname, porta = _validar_esquema_e_host(url_limpa)
+    validar_resolucao_dns(hostname, porta)
     return url_limpa
 
 

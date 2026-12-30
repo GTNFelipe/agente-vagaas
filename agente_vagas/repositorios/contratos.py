@@ -21,6 +21,10 @@ class RepositorioVagas(Protocol):
         """Retorna True se ja existir vaga com mesmo link ou mesmo par (titulo, empresa)."""
         ...
 
+    def vaga_ja_candidatada(self, link: str | None, titulo: str, empresa: str) -> bool:
+        """Retorna True se ja existir vaga com status 'candidatado_auto' para evitar reenvio SMTP."""
+        ...
+
     def registrar_vaga(
         self,
         vaga: VagaColetada,

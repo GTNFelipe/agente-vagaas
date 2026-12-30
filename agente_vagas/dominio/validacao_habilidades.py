@@ -2,8 +2,26 @@
 
 from __future__ import annotations
 
-from agente_vagas.core.constantes import HABILIDADES_ALUCINACAO_BLOQUEADAS
 from agente_vagas.dominio.modelos import PerfilCandidato
+
+HABILIDADES_ALUCINACAO_BLOQUEADAS: frozenset[str] = frozenset(
+    {
+        "aws",
+        "ec2",
+        "s3",
+        "lambda",
+        "azure",
+        "gcp",
+        "cypress",
+        "playwright",
+        "selenium",
+        "restassured",
+        "angular",
+        "vue",
+        "react native",
+        "kubernetes",
+    }
+)
 
 
 def validar_habilidades_factuais(habilidades_brutas: list[str], perfil: PerfilCandidato) -> list[str]:

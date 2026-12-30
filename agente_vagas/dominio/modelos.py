@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import StrEnum
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class StatusVaga(StrEnum):
@@ -146,7 +147,7 @@ class AnaliseIA(BaseModel):
     justificativa_match: str = ""
     empresa_identificada: str = ""
     nome_recrutador: str = ""
-    genero_recrutador: str = "N/A"
+    genero_recrutador: Literal["M", "F", "N/A"] = "N/A"
     tecnologia_principal: str = ""
     is_english: bool = False
     resumo_adaptado: str = ""
@@ -156,6 +157,17 @@ class AnaliseIA(BaseModel):
     formacao_traduzida: list[FormacaoAcademica] = Field(default_factory=list)
     cover_letter: str = ""
     dossie_entrevista: DossieEntrevista = Field(default_factory=DossieEntrevista)
+
+    @field_validator("genero_recrutador", mode="before")
+    @classmethod
+    def _normalizar_genero_recrutador(cls, valor: object) -> Literal["M", "F", "N/A"]:
+        if isinstance(valor, str):
+            normalizado = valor.strip().upper()
+            if normalizado == "M":
+                return "M"
+            if normalizado == "F":
+                return "F"
+        return "N/A"
 
 
 class VagaRegistrada(BaseModel):

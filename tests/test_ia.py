@@ -9,7 +9,6 @@ from unittest.mock import MagicMock
 import pytest
 from PIL import Image
 
-from agente_vagas.core.config import ConfiguracoesApp
 from agente_vagas.dominio.modelos import PerfilCandidato
 from agente_vagas.dominio.validacao_habilidades import validar_habilidades_factuais
 from agente_vagas.ia.adaptador_curriculo import AdaptadorCurriculoService
@@ -21,7 +20,7 @@ from agente_vagas.ia.provedores import (
     ProvedorGeminiHTTP,
     montar_cadeia_provedores,
 )
-from tests.conftest import ProvedorIAFake
+from tests.conftest import ConfiguracoesTeste, ProvedorIAFake
 
 
 def test_gemini_http_usa_header_e_trata_429() -> None:
@@ -48,7 +47,7 @@ def test_gemini_http_usa_header_e_trata_429() -> None:
 
 
 def test_montar_cadeia_provedores_prioriza_gemini() -> None:
-    cfg = ConfiguracoesApp(_env_file=None, gemini_api_key="g1", groq_api_key="q1")
+    cfg = ConfiguracoesTeste(gemini_api_key="g1", groq_api_key="q1")
     cadeia = montar_cadeia_provedores(cfg)
     assert cadeia[0].nome == "Google Gemini"
     assert cadeia[0].suporta_visao is True

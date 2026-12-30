@@ -7,7 +7,6 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from agente_vagas.core.config import ConfiguracoesApp
 from agente_vagas.core.datas import agora_utc
 from agente_vagas.dominio.modelos import AnaliseIA, StatusVaga, VagaColetada
 from agente_vagas.repositorios.supabase_client import (
@@ -17,6 +16,7 @@ from agente_vagas.repositorios.supabase_client import (
 )
 from agente_vagas.repositorios.supabase_cota import SupabaseRepositorioCotaSerpApi
 from agente_vagas.repositorios.supabase_vagas import SupabaseRepositorioVagas
+from tests.conftest import ConfiguracoesTeste
 
 
 def _criar_builder_mock(data: object) -> MagicMock:
@@ -29,7 +29,7 @@ def _criar_builder_mock(data: object) -> MagicMock:
 
 def test_obter_cliente_supabase_fail_fast() -> None:
     resetar_cliente_supabase()
-    cfg = ConfiguracoesApp(_env_file=None, supabase_url=None, supabase_key=None)
+    cfg = ConfiguracoesTeste(supabase_url=None, supabase_key=None)
     with pytest.raises(ErroConfiguracaoBanco):
         obter_cliente_supabase(cfg)
 
@@ -51,6 +51,11 @@ def test_deduplicacao_por_link_e_por_par_titulo_empresa() -> None:
     # Link inexistente, mas par (titulo, empresa) existe -> existe
     cliente.table.side_effect = [builder_vazio, builder_encontrado]
     assert repo.vaga_ja_existe("https://outra.com/2", "Dev Backend Junior", "Empresa A") is True
+
+    # vaga_ja_candidatada filtra por status candidatado_auto
+    cliente.table.side_effect = [builder_encontrado]
+    assert repo.vaga_ja_candidatada("https://a.com/1", "Dev Backend Junior", "Empresa B") is True
+    builder_encontrado.eq.assert_any_call("status", StatusVaga.CANDIDATADO_AUTO.value)
 
 
 def test_registrar_vaga_usa_rpc_atomica(vaga_fixture: VagaColetada, analise_fixture: AnaliseIA) -> None:

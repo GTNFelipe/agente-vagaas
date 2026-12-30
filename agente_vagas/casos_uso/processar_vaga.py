@@ -126,6 +126,11 @@ class ProcessarVagaUseCase:
             caminho_carta = gerar_carta_apresentacao(vaga_com_email, analise, perfil, tmp_dir)
 
             # Reserva a vaga no banco ANTES do SMTP para impedir Auto-Apply duplicado em falha de persistencia
+            ja_candidatada = self._repositorio.vaga_ja_candidatada(
+                vaga_com_email.link,
+                vaga_com_email.titulo,
+                vaga_com_email.empresa,
+            )
             status_inicial = StatusVaga.SOLICITADA_TELEGRAM if forcar_geracao else StatusVaga.ALERTA_MANUAL
             vaga_id = self._repositorio.registrar_vaga(
                 vaga_com_email,
@@ -135,8 +140,13 @@ class ProcessarVagaUseCase:
             )
 
             auto_applied = False
-            status = status_inicial
-            if email_recrutador and self._enviador_email and self._enviador_email.esta_configurado:
+            status = StatusVaga.CANDIDATADO_AUTO if ja_candidatada else status_inicial
+            if ja_candidatada:
+                logger.warning(
+                    "Auto-Apply ignorado para vaga %s: candidatura automatica ja registrada anteriormente.",
+                    vaga_id,
+                )
+            elif email_recrutador and self._enviador_email and self._enviador_email.esta_configurado:
                 auto_applied = self._enviador_email.enviar_candidatura(
                     vaga_com_email,
                     analise,

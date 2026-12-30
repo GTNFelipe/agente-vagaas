@@ -149,7 +149,7 @@ def test_telegram_bloqueia_foto_de_chat_nao_autorizado(perfil_fixture: PerfilCan
     ocr_mock = MagicMock(spec=ExtratorImagemOCRService)
     controlador = _criar_controlador(perfil_fixture, telegram_mock, ocr_mock)
 
-    update_invasor = {
+    update_invasor: dict[str, object] = {
         "message": {
             "chat": {"id": 666},
             "photo": [{"file_id": "abc"}],
@@ -171,6 +171,33 @@ def test_telegram_comandos_status_relatorio_e_chat(perfil_fixture: PerfilCandida
 
     assert telegram_mock.enviar_mensagem.call_count >= 4
     assert eh_conteudo_vaga("Vaga Python requisitos experiencia remoto", "") is True
+
+
+def test_processar_vaga_manual_nao_reenvia_smtp_se_ja_candidatada(
+    perfil_fixture: PerfilCandidato,
+    vaga_fixture: VagaColetada,
+) -> None:
+    repo = InMemoryRepositorioVagas()
+    repo.registrar_vaga(vaga_fixture, None, StatusVaga.CANDIDATADO_AUTO)
+    email_mock = MagicMock()
+    email_mock.esta_configurado = True
+    telegram_mock = MagicMock()
+    telegram_mock.enviar_mensagem.return_value = True
+    telegram_mock.enviar_documento.return_value = True
+
+    uc = ProcessarVagaUseCase(
+        adaptador=AdaptadorCurriculoService([ProvedorIAFake(resposta_json=_json_analise(90))], espera_base_segundos=0),
+        repositorio=repo,
+        extrator_url=MagicMock(),
+        enviador_email=email_mock,
+        cliente_telegram=telegram_mock,
+        chat_id_padrao="999",
+    )
+    res = uc.processar(vaga_fixture, perfil_fixture, forcar_geracao=True)
+    assert res.status == StatusVaga.CANDIDATADO_AUTO
+    assert res.auto_applied is False
+    email_mock.enviar_candidatura.assert_not_called()
+    assert telegram_mock.enviar_documento.call_count == 3
 
 
 def _criar_controlador(

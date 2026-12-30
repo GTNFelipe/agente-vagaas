@@ -39,30 +39,40 @@ class SupabaseRepositorioVagas:
 
     def vaga_ja_existe(self, link: str | None, titulo: str, empresa: str) -> bool:
         """Verifica duplicidade por link normalizado OU par composto (titulo, empresa)."""
+        return self._existe_vaga(link, titulo, empresa, apenas_candidatada=False)
+
+    def vaga_ja_candidatada(self, link: str | None, titulo: str, empresa: str) -> bool:
+        """Verifica se a vaga ja foi enviada automaticamente por e-mail."""
+        return self._existe_vaga(link, titulo, empresa, apenas_candidatada=True)
+
+    def _existe_vaga(
+        self,
+        link: str | None,
+        titulo: str,
+        empresa: str,
+        *,
+        apenas_candidatada: bool,
+    ) -> bool:
         link_norm = normalizar_url(link)
         if link_norm:
-            res_link = (
-                self._cliente.table("vagas")
-                .select("id")
-                .eq("link_normalizado", link_norm)
-                .limit(1)
-                .execute()
-            )
-            if _extrair_lista_dicts(res_link.data):
+            consulta_link = self._cliente.table("vagas").select("id").eq("link_normalizado", link_norm)
+            if apenas_candidatada:
+                consulta_link = consulta_link.eq("status", StatusVaga.CANDIDATADO_AUTO.value)
+            if _extrair_lista_dicts(consulta_link.limit(1).execute().data):
                 return True
 
         titulo_norm = normalizar_texto(titulo)
         empresa_norm = normalizar_texto(empresa)
         if titulo_norm and empresa_norm:
-            res_par = (
+            consulta_par = (
                 self._cliente.table("vagas")
                 .select("id")
                 .eq("titulo_normalizado", titulo_norm)
                 .eq("empresa_normalizada", empresa_norm)
-                .limit(1)
-                .execute()
             )
-            if _extrair_lista_dicts(res_par.data):
+            if apenas_candidatada:
+                consulta_par = consulta_par.eq("status", StatusVaga.CANDIDATADO_AUTO.value)
+            if _extrair_lista_dicts(consulta_par.limit(1).execute().data):
                 return True
 
         return False

@@ -13,7 +13,6 @@ from agente_vagas.casos_uso.enviar_historico import EnviarHistoricoUseCase
 from agente_vagas.casos_uso.executar_varredura import ExecutarVarreduraUseCase
 from agente_vagas.casos_uso.processar_vaga import ProcessarVagaUseCase
 from agente_vagas.casos_uso.relatorio_diario_cli import executar_relatorio_diario
-from agente_vagas.core.config import ConfiguracoesApp
 from agente_vagas.core.logging_config import configurar_logging
 from agente_vagas.dominio.modelos import AnaliseIA, PerfilCandidato, StatusVaga, VagaColetada
 from agente_vagas.ia.adaptador_curriculo import AdaptadorCurriculoService
@@ -30,8 +29,20 @@ from agente_vagas.scrapers.fontes import (
 )
 from agente_vagas.telegram.chat_ia import AssistenteChatIA
 from agente_vagas.telegram.comandos import ControladorComandosTelegram
+from agente_vagas.telegram.parser_entrada import (
+    eh_conteudo_vaga,
+    extrair_chat_id,
+    extrair_file_id_maior_foto,
+    extrair_titulo_e_empresa,
+    parsear_limite_historico,
+)
 from agente_vagas.telegram.polling import BotTelegramPolling, adquirir_trava_instancia, prevenir_sono_sistema
-from tests.conftest import InMemoryRepositorioCotaSerpApi, InMemoryRepositorioVagas, ProvedorIAFake
+from tests.conftest import (
+    ConfiguracoesTeste,
+    InMemoryRepositorioCotaSerpApi,
+    InMemoryRepositorioVagas,
+    ProvedorIAFake,
+)
 
 
 def test_provedor_groq_texto_json_e_visao() -> None:
@@ -320,8 +331,7 @@ def test_bootstrap_logging_e_relatorio_diario_cli(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr("agente_vagas.casos_uso.relatorio_diario_cli.obter_cliente_supabase", lambda _cfg: MagicMock())
     monkeypatch.setattr(
         "agente_vagas.casos_uso.relatorio_diario_cli.carregar_configuracoes",
-        lambda: ConfiguracoesApp(
-            _env_file=None,
+        lambda: ConfiguracoesTeste(
             supabase_url="https://x.supabase.co",
             supabase_key="k",
             telegram_bot_token="tok",
@@ -338,8 +348,7 @@ def test_bootstrap_logging_e_relatorio_diario_cli(monkeypatch: pytest.MonkeyPatc
         lambda _c: InMemoryRepositorioCotaSerpApi(),
     )
 
-    cfg = ConfiguracoesApp(
-        _env_file=None,
+    cfg = ConfiguracoesTeste(
         supabase_url="https://x.supabase.co",
         supabase_key="k",
         gemini_api_key="gem",
@@ -349,3 +358,86 @@ def test_bootstrap_logging_e_relatorio_diario_cli(monkeypatch: pytest.MonkeyPatc
     app = montar_aplicacao(cfg)
     assert app.bot_polling is not None
     executar_relatorio_diario()
+
+
+def test_parser_entrada_e_ramos_erro_comandos(perfil_fixture: PerfilCandidato) -> None:
+    assert eh_conteudo_vaga("texto", "https://gupy.io/job/1") is True
+    assert extrair_titulo_e_empresa("[Link]\nDesenvolvedor Backend Python Junior\nRequisitos: API") == (
+        "Desenvolvedor Backend Python Junior",
+        "Empresa via Telegram",
+    )
+    assert extrair_chat_id({"chat": "invalido"}) == ""
+    assert extrair_file_id_maior_foto([]) is None
+    assert extrair_file_id_maior_foto([{"file_id": 123}]) is None
+    assert parsear_limite_historico("abc") == 5
+    assert parsear_limite_historico("99") == 10
+
+    telegram_mock = MagicMock()
+    telegram_mock.baixar_arquivo.return_value = False
+    repo_erro = MagicMock()
+    repo_erro.obter_metricas.side_effect = RuntimeError("db off")
+    cota = GerenciadorCotaSerpApi([], InMemoryRepositorioCotaSerpApi())
+    extrator_mock = MagicMock()
+    extrator_mock.extrair_texto_url.return_value = ""
+    provedor_erro = ProvedorIAFake(erro=RuntimeError("ia off"))
+    adaptador = AdaptadorCurriculoService([provedor_erro], espera_base_segundos=0)
+    controlador = ControladorComandosTelegram(
+        chat_id_autorizado="999",
+        telegram=telegram_mock,
+        carregador_perfil=lambda: perfil_fixture,
+        repositorio=repo_erro,
+        gerenciador_cota=cota,
+        extrator_url=extrator_mock,
+        extrator_ocr=MagicMock(),
+        processar_vaga=ProcessarVagaUseCase(
+            adaptador=adaptador,
+            repositorio=InMemoryRepositorioVagas(),
+            extrator_url=extrator_mock,
+            enviador_email=None,
+            cliente_telegram=telegram_mock,
+            chat_id_padrao="999",
+        ),
+        executar_varredura=MagicMock(executar=MagicMock(side_effect=RuntimeError("boom"))),
+        enviar_historico=MagicMock(executar=MagicMock(side_effect=RuntimeError("hist"))),
+        assistente_chat=AssistenteChatIA([provedor_erro], InMemoryRepositorioVagas(), cota),
+    )
+
+    controlador.processar_update({"message": {"chat": {"id": 999}, "text": "/status"}}, assincrono=False)
+    controlador.processar_update({"message": {"chat": {"id": 999}, "text": "/relatorio"}}, assincrono=False)
+    controlador.processar_update({"message": {"chat": {"id": 999}, "text": "/historico 2"}}, assincrono=False)
+    controlador.processar_update({"message": {"chat": {"id": 999}, "text": "/buscar"}}, assincrono=False)
+    controlador.processar_update(
+        {"message": {"chat": {"id": 999}, "photo": [{"file_id": "f1"}]}}, assincrono=False
+    )
+    controlador.processar_update(
+        {"message": {"chat": {"id": 999}, "text": f"/vaga https://x.com/v {'Requisitos Python ' * 6}"}},
+        assincrono=False,
+    )
+    controlador.processar_update({"message": {"chat": {"id": 999}, "text": "oi"}}, assincrono=False)
+    assert telegram_mock.enviar_mensagem.call_count >= 7
+
+
+def test_polling_loop_recupera_erros(monkeypatch: pytest.MonkeyPatch) -> None:
+    import requests
+
+    class _PararLoop(BaseException):
+        pass
+
+    telegram_mock = MagicMock()
+    polling = BotTelegramPolling(telegram_mock, MagicMock(), porta_trava=0)
+    monkeypatch.setattr(polling, "_iniciar_heartbeat", lambda: None)
+    monkeypatch.setattr("agente_vagas.telegram.polling.time.sleep", lambda _s: None)
+    monkeypatch.setattr(
+        polling,
+        "executar_ciclo",
+        MagicMock(
+            side_effect=[
+                requests.exceptions.Timeout("timeout"),
+                requests.RequestException("rede"),
+                RuntimeError("bug"),
+                _PararLoop(),
+            ]
+        ),
+    )
+    with pytest.raises(_PararLoop):
+        polling.iniciar()

@@ -19,8 +19,14 @@ logger = logging.getLogger(__name__)
 EMAILS_IGNORADOS: tuple[str, ...] = (
     "noreply", "no-reply", "donotreply", "do-not-reply",
     "support@", "suporte@", "privacy@", "privacidade@", "info@google",
+    "dpo@", "lgpd@", "juridico@", "financeiro@", "comercial@", "vendas@", "sac@", "contato@",
     "example", "glassdoor", "gupy.io", "linkedin", "sentry.io", "github.com",
     "w3.org", "schema.org", "domain.com", "email.com",
+)
+
+PALAVRAS_CONTEXTO_EMAIL_RH: tuple[str, ...] = (
+    "rh", "carreira", "vaga", "candidat", "recrut", "talent", "selecao", "seleção",
+    "jobs", "hr", "curriculo", "currículo", "cv", "envie", "oportunidade",
 )
 
 EXPRESSOES_ENCERRAMENTO: tuple[str, ...] = (
@@ -237,7 +243,7 @@ class ExtratorUrlService:
         return not any(pw in texto_pagina for pw in EXPRESSOES_PAYWALL_PAGINA)
 
     def extrair_email_profundo(self, url: str, timeout: float = TIMEOUT_HTTP_VALIDACAO_VAGA) -> str | None:
-        """Acessa a pagina da vaga e extrai o primeiro e-mail valido de RH/recrutamento."""
+        """Acessa a pagina da vaga e extrai o primeiro e-mail valido em contexto de RH/recrutamento."""
         if not url or not url.startswith(("http://", "https://")):
             return None
         try:
@@ -248,8 +254,27 @@ class ExtratorUrlService:
 
         if resp.status_code >= 400:
             return None
-        texto_pagina = BeautifulSoup(resp.content, "html.parser").get_text()
-        for email in PADRAO_EMAIL.findall(texto_pagina):
-            if not any(ign in email.lower() for ign in EMAILS_IGNORADOS):
-                return str(email)
+        soup = BeautifulSoup(resp.content, "html.parser")
+        for link_mailto in soup.find_all("a", href=True):
+            href = str(link_mailto.get("href", ""))
+            if not href.lower().startswith("mailto:"):
+                continue
+            candidato = href[7:].split("?", 1)[0].strip()
+            match = PADRAO_EMAIL.search(candidato)
+            if match:
+                email = str(match.group(0))
+                if not any(ign in email.lower() for ign in EMAILS_IGNORADOS):
+                    return email
+
+        texto_pagina = soup.get_text(separator=" ", strip=True)
+        for match in PADRAO_EMAIL.finditer(texto_pagina):
+            email = str(match.group(0))
+            if any(ign in email.lower() for ign in EMAILS_IGNORADOS):
+                continue
+            inicio = max(0, match.start() - 120)
+            fim = min(len(texto_pagina), match.end() + 120)
+            janela = texto_pagina[inicio:fim].lower()
+            local_email = email.lower().split("@", 1)[0]
+            if any(palavra in local_email or palavra in janela for palavra in PALAVRAS_CONTEXTO_EMAIL_RH):
+                return email
         return None

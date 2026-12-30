@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from urllib.parse import urlsplit
 
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -77,8 +78,13 @@ class ConfiguracoesApp(BaseSettings):
         url = _limpar_valor_env(str(valor))
         if not url:
             return None
-        if not url.startswith(("http://", "https://")):
+        if url.lower().startswith("http://"):
+            raise ValueError("SUPABASE_URL deve utilizar HTTPS.")
+        if not url.lower().startswith("https://"):
             url = f"https://{url}"
+        partes = urlsplit(url)
+        if partes.scheme.lower() != "https" or not (partes.hostname or "").strip():
+            raise ValueError("SUPABASE_URL invalida: informe um hostname HTTPS valido.")
         return url.rstrip("/")
 
     @property

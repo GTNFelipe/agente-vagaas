@@ -7,7 +7,6 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from agente_vagas.core.config import ConfiguracoesApp
 from agente_vagas.documentos.gerador_carta import gerar_carta_apresentacao
 from agente_vagas.documentos.gerador_dossie import gerar_dossie_markdown
 from agente_vagas.documentos.gerador_pdf import gerar_pdf_curriculo
@@ -30,6 +29,7 @@ from agente_vagas.notificacoes.formatadores import (
     montar_botao_link_vaga,
 )
 from agente_vagas.notificacoes.telegram_client import ClienteTelegram
+from tests.conftest import ConfiguracoesTeste
 
 
 def test_sanitizacao_remove_quadrado_full_stack() -> None:
@@ -74,7 +74,7 @@ def test_email_sender_escapa_html_e_usa_perfil_real(
     pdf.write_bytes(b"%PDF-1.4 fake")
     vaga_com_email = vaga_fixture.model_copy(update={"email_candidatura": "rh@alpha.com"})
 
-    cfg = ConfiguracoesApp(_env_file=None, gmail_user="eu@gmail.com", gmail_app_password="senha")
+    cfg = ConfiguracoesTeste(gmail_user="eu@gmail.com", gmail_app_password="senha")
     enviador = EnviadorEmailService(cfg)
     ok = enviador.enviar_candidatura(vaga_com_email, analise_fixture, perfil_fixture, pdf)
 

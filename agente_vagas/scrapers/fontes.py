@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import logging
 import re
-import xml.etree.ElementTree as ET
 from urllib.parse import quote
 
 import requests
 from bs4 import BeautifulSoup
+from defusedxml import ElementTree as ET
+from defusedxml.common import DefusedXmlException
 from serpapi import GoogleSearch
 
 from agente_vagas.core.constantes import REPOSITORIOS_GITHUB_ALVO, TIMEOUT_HTTP_PADRAO, URLS_RSS_PADRAO
@@ -96,7 +97,7 @@ def buscar_rss_feed(
             if resp.status_code != 200:
                 logger.warning("RSS '%s' retornou HTTP %s.", url, resp.status_code)
                 continue
-            raiz = ET.fromstring(resp.content)  # noqa: S314
+            raiz = ET.fromstring(resp.content)
             for item in raiz.findall(".//item")[:5]:
                 titulo = (item.findtext("title") or "Vaga Tech").strip()
                 link = (item.findtext("link") or "").strip()
@@ -110,7 +111,7 @@ def buscar_rss_feed(
                         fonte="RSS Feed",
                     )
                 )
-        except (ErroUrlInsegura, requests.RequestException, ET.ParseError) as exc:
+        except (ErroUrlInsegura, requests.RequestException, ET.ParseError, DefusedXmlException) as exc:
             logger.warning("Erro ao ler RSS '%s': %s", url, exc)
     return vagas
 

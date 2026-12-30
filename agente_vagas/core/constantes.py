@@ -38,25 +38,6 @@ MODELOS_GROQ_PADRAO: tuple[str, ...] = (
     "openai/gpt-oss-20b",
 )
 
-HABILIDADES_ALUCINACAO_BLOQUEADAS: frozenset[str] = frozenset(
-    {
-        "aws",
-        "ec2",
-        "s3",
-        "lambda",
-        "azure",
-        "gcp",
-        "cypress",
-        "playwright",
-        "selenium",
-        "restassured",
-        "angular",
-        "vue",
-        "react native",
-        "kubernetes",
-    }
-)
-
 REPOSITORIOS_GITHUB_ALVO: tuple[str, ...] = (
     "backend-br/vagas",
     "frontendbr/vagas",

@@ -168,6 +168,10 @@ def test_buscar_rss_stdlib_e_github_com_token(monkeypatch: pytest.MonkeyPatch) -
     assert vagas_rss[0].titulo == "Dev Backend Junior"
     assert buscar_rss_feed(("http://127.0.0.1/feed.xml",), sessao=sessao) == []
 
+    xml_malicioso = b'<!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><rss><item>&xxe;</item></rss>'
+    sessao.get.return_value = MagicMock(status_code=200, content=xml_malicioso)
+    assert buscar_rss_feed(("https://remotar.com.br/feed/",), sessao=sessao) == []
+
     sessao.get.return_value = MagicMock(
         status_code=200,
         json=lambda: [
@@ -202,3 +206,40 @@ def test_gerar_queries_do_perfil_e_orquestrador(
     cota = GerenciadorCotaSerpApi([], repo_cota)
     orq = OrquestradorScraping([], cota)
     assert orq.coletar_todas_fontes(perfil_fixture) == []
+
+
+def test_extrair_email_profundo_respeita_contexto_rh(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda *_args, **_kwargs: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))],
+    )
+    sessao = MagicMock()
+    extrator = ExtratorUrlService(sessao=sessao)
+
+    html_mailto = (
+        '<html><body><p>Duvidas: dpo@empresa.com.br</p>'
+        '<a href="mailto:carreiras@empresa.com.br?subject=Vaga">Candidatar</a></body></html>'
+    )
+    sessao.get.return_value = MagicMock(
+        status_code=200, headers={}, url="https://empresa.com.br/vaga/1", content=html_mailto.encode("utf-8")
+    )
+    assert extrator.extrair_email_profundo("https://empresa.com.br/vaga/1") == "carreiras@empresa.com.br"
+
+    html_rodape = (
+        "<html><body><p>Fale com comercial@empresa.com.br ou dpo@empresa.com.br. "
+        + ("texto generico sem relacao " * 20)
+        + "outro@empresa.com.br</p></body></html>"
+    )
+    sessao.get.return_value = MagicMock(
+        status_code=200, headers={}, url="https://empresa.com.br/vaga/2", content=html_rodape.encode("utf-8")
+    )
+    assert extrator.extrair_email_profundo("https://empresa.com.br/vaga/2") is None
+
+    html_contexto = (
+        "<html><body><p>Para participar da selecao envie seu curriculo para vagas@tech.com.br.</p></body></html>"
+    )
+    sessao.get.return_value = MagicMock(
+        status_code=200, headers={}, url="https://tech.com.br/vaga/3", content=html_contexto.encode("utf-8")
+    )
+    assert extrator.extrair_email_profundo("https://tech.com.br/vaga/3") == "vagas@tech.com.br"

@@ -5,7 +5,9 @@ from __future__ import annotations
 from datetime import date, datetime
 
 import pytest
+from pydantic_settings import SettingsConfigDict
 
+from agente_vagas.core.config import ConfiguracoesApp
 from agente_vagas.core.datas import agora_utc
 from agente_vagas.core.seguranca import normalizar_texto, normalizar_url
 from agente_vagas.dominio.modelos import (
@@ -22,6 +24,12 @@ from agente_vagas.dominio.modelos import (
     VagaColetada,
     VagaRegistrada,
 )
+
+
+class ConfiguracoesTeste(ConfiguracoesApp):
+    """Configuracao isolada de testes que ignora arquivo `.env` local."""
+
+    model_config = SettingsConfigDict(env_file=None, extra="ignore", case_sensitive=False)
 
 
 class InMemoryRepositorioVagas:
@@ -50,6 +58,12 @@ class InMemoryRepositorioVagas:
 
     def vaga_ja_existe(self, link: str | None, titulo: str, empresa: str) -> bool:
         return self._encontrar_id(link, titulo, empresa) is not None
+
+    def vaga_ja_candidatada(self, link: str | None, titulo: str, empresa: str) -> bool:
+        existente_id = self._encontrar_id(link, titulo, empresa)
+        if existente_id is None:
+            return False
+        return self.vagas[existente_id].status == StatusVaga.CANDIDATADO_AUTO
 
     def registrar_vaga(
         self,

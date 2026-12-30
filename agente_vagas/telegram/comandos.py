@@ -6,7 +6,7 @@ import logging
 import re
 import tempfile
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from agente_vagas.casos_uso.enviar_historico import EnviarHistoricoUseCase
@@ -88,7 +88,7 @@ class ControladorComandosTelegram:
             return False
         return True
 
-    def processar_update(self, update: dict[str, object], *, assincrono: bool = True) -> None:
+    def processar_update(self, update: Mapping[str, object], *, assincrono: bool = True) -> None:
         """Valida autorizacao ANTES de qualquer acao (incluindo fotos/OCR)."""
         mensagem = update.get("message")
         if not isinstance(mensagem, dict):

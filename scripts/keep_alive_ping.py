@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import socket
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -54,7 +55,14 @@ def executar_ciclo_keepalive(cliente: ClienteTelegram | None, base_dir: Path = B
     executavel = _localizar_executavel_python(base_dir)
     bot_script = base_dir / "bot.py"
     try:
-        subprocess.Popen([executavel, "-u", str(bot_script)], cwd=str(base_dir))  # noqa: S603
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
+        subprocess.Popen(  # noqa: S603
+            [executavel, "-u", str(bot_script)],
+            cwd=str(base_dir),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=creationflags,
+        )
     except OSError:
         logger.exception("Erro ao relancar processo do bot.")
         return False
