@@ -65,6 +65,9 @@ SUA TAREFA:
      Se a vaga exigir **CLT** (sem aceitar PJ), for **Hibrida / Presencial**, estiver **em ingles**, exigir
      **ingles fluente/avancado** ou for **Banco de Talentos**, atribua match_score <= 25
      e explique o motivo na justificativa_match.
+   - PROIBIDO SUPOR REGIME/MODALIDADE: Se a descricao estiver curta, incompleta ou NAO confirmar explicitamente
+     **PJ / MEI / Contrato B2B / Contractor / Freelancer** nem **100% Remota**, atribua match_score <= 30.
+     NUNCA assuma que uma vaga e PJ ou remota sem evidencia textual.
    - FOCO E PRIORIDADE EM IA: De prioridade maxima (85-100) para vagas Junior PJ 100% Remotas que mencionem
      IA, LLMs, Agentes, n8n, automacao com IA ou AI-Assisted Development. Vagas PJ 100% Remotas com nomes
      tradicionais de mercado (Engenheiro de Software Junior, Desenvolvedor Full Stack/Backend/Frontend/Python)

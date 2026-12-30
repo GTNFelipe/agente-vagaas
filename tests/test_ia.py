@@ -68,6 +68,7 @@ def test_construir_prompt_limita_descricao_e_prioriza_pj_remoto_ia(perfil_fixtur
     assert '"regimes_aceitos"' in prompt
     assert '"modalidades_aceitas"' in prompt
     assert "match_score <= 25" in prompt
+    assert "match_score <= 30" in prompt
     assert "EXCLUSIVAMENTE vagas **PJ" in prompt
     assert "prioridade maxima (85-100)" in prompt
     assert "Engenheiro de Software Junior" in prompt

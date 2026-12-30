@@ -22,6 +22,7 @@ from agente_vagas.repositorios.supabase_client import resetar_cliente_supabase
 from agente_vagas.scrapers.cota_serpapi import GerenciadorCotaSerpApi
 from agente_vagas.scrapers.extrator_url import ExtratorUrlService
 from agente_vagas.scrapers.fontes import (
+    ErroRateLimitLinkedIn,
     buscar_google_jobs,
     buscar_linkedin_publico,
     buscar_programathor,
@@ -152,19 +153,25 @@ def test_fontes_google_programathor_e_linkedin(monkeypatch: pytest.MonkeyPatch) 
     assert "geoId=106057199" in url_busca
     assert "f_WT=2" in url_busca
 
-    # Quando cidade nao contem 'Remoto' e detalhe retorna 429, NAO deve carimbar '100% Remoto'
+    # Quando detalhe retorna 429, deve descartar o stub e interromper o lote para evitar bloqueio
     html_li_sp = (
         '<ul><li><h3 class="base-search-card__title">Dev Python</h3>'
         '<h4 class="base-search-card__subtitle">LiCorp</h4>'
         '<span class="job-search-card__location">São Paulo, SP</span>'
-        '<a class="base-card__full-link" href="https://linkedin.com/jobs/view/dev-99999999"></a></li></ul>'
+        '<a class="base-card__full-link" href="https://linkedin.com/jobs/view/dev-99999999"></a></li>'
+        '<li><h3 class="base-search-card__title">Dev React</h3>'
+        '<h4 class="base-search-card__subtitle">OutraCo</h4>'
+        '<span class="job-search-card__location">Remoto</span>'
+        '<a class="base-card__full-link" href="https://linkedin.com/jobs/view/dev-88888888"></a></li></ul>'
     )
+    sessao.get.reset_mock()
     sessao.get.side_effect = [
         MagicMock(status_code=200, text=html_li_sp),
         MagicMock(status_code=429, text=""),
     ]
-    vagas_li_sp = buscar_linkedin_publico("python", delay_detalhe=0, sessao=sessao)
-    assert vagas_li_sp[0].localizacao == "São Paulo, SP"
+    with pytest.raises(ErroRateLimitLinkedIn):
+        buscar_linkedin_publico("python", delay_detalhe=0, sessao=sessao)
+    assert sessao.get.call_count == 2
 
     # Para localizacao fora do Brasil, nao deve enviar geoId brasileiro
     sessao.get.side_effect = [MagicMock(status_code=200, text="<ul></ul>")]

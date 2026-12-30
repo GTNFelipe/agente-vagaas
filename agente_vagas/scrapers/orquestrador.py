@@ -12,6 +12,7 @@ from agente_vagas.dominio.modelos import PerfilCandidato, VagaColetada
 from agente_vagas.scrapers.cota_serpapi import GerenciadorCotaSerpApi
 from agente_vagas.scrapers.filtros import vaga_menciona_ia, vaga_passa_filtros
 from agente_vagas.scrapers.fontes import (
+    ErroRateLimitLinkedIn,
     buscar_github_issues,
     buscar_google_jobs,
     buscar_linkedin_publico,
@@ -112,9 +113,13 @@ class OrquestradorScraping:
         queries = gerar_queries_do_perfil(perfil)
         coletadas: list[VagaColetada] = self._coletar_google_jobs(queries)
 
-        for query in queries:
-            coletadas.extend(buscar_linkedin_publico(keywords=query))
-        coletadas.extend(buscar_linkedin_publico(keywords=QUERY_EXTRA_IA_LINKEDIN))
+        try:
+            for query in queries[:4]:
+                kw = query if re.search(r"\bpj\b", query, re.IGNORECASE) else f"{query} PJ"
+                coletadas.extend(buscar_linkedin_publico(keywords=kw))
+            coletadas.extend(buscar_linkedin_publico(keywords=QUERY_EXTRA_IA_LINKEDIN))
+        except ErroRateLimitLinkedIn as exc:
+            logger.warning("%s Interrompendo demais consultas ao LinkedIn neste ciclo.", exc)
 
         coletadas.extend(buscar_programathor())
         coletadas.extend(buscar_github_issues(REPOSITORIOS_GITHUB_ALVO, github_token=self._github_token))

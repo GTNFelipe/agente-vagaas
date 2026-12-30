@@ -229,16 +229,20 @@ def buscar_github_issues(
     return vagas
 
 
+class ErroRateLimitLinkedIn(RuntimeError):
+    """Lancada quando a API publica Guest do LinkedIn retorna HTTP 429."""
+
+
 def buscar_linkedin_publico(
     keywords: str,
     localizacao: str = "Brazil",
     *,
     geo_id: str | None = None,
     apenas_remoto: bool = True,
-    delay_detalhe: float = 0.6,
+    delay_detalhe: float = 1.0,
     sessao: requests.Session | None = None,
 ) -> list[VagaColetada]:
-    """Coleta vagas na API publica Guest do LinkedIn filtrando Brasil e trabalho remoto."""
+    """Coleta vagas na API publica Guest do LinkedIn filtrando Brasil, remoto e com descricao real."""
     http = sessao or criar_sessao_http(retries=1)
     geo_efetivo = geo_id
     if geo_efetivo is None and localizacao.strip().lower() in {"brazil", "brasil"}:
@@ -254,13 +258,15 @@ def buscar_linkedin_publico(
     except requests.RequestException as exc:
         logger.warning("Falha ao buscar LinkedIn para '%s': %s", keywords, exc)
         return []
+    if resp.status_code == 429:
+        raise ErroRateLimitLinkedIn(f"LinkedIn retornou HTTP 429 na busca por '{keywords}'.")
     if resp.status_code != 200:
         logger.warning("LinkedIn Guest retornou HTTP %s para '%s'.", resp.status_code, keywords)
         return []
     soup = BeautifulSoup(resp.text, "html.parser")
     vagas: list[VagaColetada] = []
-    for card in soup.find_all("li")[:10]:
-        vaga = _parsear_card_linkedin(card, http, delay_detalhe=delay_detalhe)
+    for indice, card in enumerate(soup.find_all("li")[:5]):
+        vaga = _parsear_card_linkedin(card, http, delay_detalhe=delay_detalhe if indice > 0 else 0.0)
         if vaga is not None:
             vagas.append(vaga)
     return vagas
@@ -285,22 +291,22 @@ def _parsear_card_linkedin(
     empresa = str(empresa_el.get_text(strip=True))
     localizacao = str(loc_el.get_text(strip=True)) if loc_el else "Brasil"
     link = str(link_el.get("href", "")).split("?")[0]
-    descricao = f"Vaga do LinkedIn: {titulo} na empresa {empresa}. Localizacao: {localizacao}."
+    match = re.search(r"(?:-|/)(\d+)/?$", link)
+    if not match:
+        return None
 
-    match = re.search(r"-(\d+)$", link)
-    if match:
-        if delay_detalhe > 0:
-            time.sleep(delay_detalhe)
-        detalhe = _buscar_descricao_linkedin(sessao, match.group(1))
-        if detalhe:
-            descricao = detalhe
+    if delay_detalhe > 0:
+        time.sleep(delay_detalhe)
+    detalhe = _buscar_descricao_linkedin(sessao, match.group(1))
+    if not detalhe:
+        return None
 
     return VagaColetada(
         titulo=titulo,
         empresa=empresa,
         localizacao=localizacao,
         link=link,
-        descricao=descricao,
+        descricao=detalhe,
         fonte="LinkedIn Public",
     )
 
@@ -308,6 +314,8 @@ def _parsear_card_linkedin(
 def _buscar_descricao_linkedin(sessao: requests.Session, job_id: str) -> str | None:
     try:
         resp = sessao.get(f"https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/{job_id}", timeout=8)
+        if resp.status_code == 429:
+            raise ErroRateLimitLinkedIn(f"LinkedIn retornou HTTP 429 ao buscar detalhe da vaga {job_id}.")
         if resp.status_code != 200:
             return None
         soup = BeautifulSoup(resp.text, "html.parser")

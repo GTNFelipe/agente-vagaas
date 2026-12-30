@@ -22,6 +22,7 @@ from agente_vagas.scrapers.filtros import (
     vaga_passa_filtros,
 )
 from agente_vagas.scrapers.fontes import (
+    ErroRateLimitLinkedIn,
     buscar_github_issues,
     buscar_linkedin_publico,
     buscar_programathor,
@@ -47,7 +48,7 @@ def test_filtro_regime_pj() -> None:
     vaga = _vaga_base()
     assert eh_regime_pj_compativel(vaga) is True
     assert eh_regime_pj_compativel(vaga.model_copy(update={"descricao": "Remoto, CLT ou PJ. React."})) is True
-    assert eh_regime_pj_compativel(vaga.model_copy(update={"descricao": "100% remoto. TypeScript."})) is True
+    assert eh_regime_pj_compativel(vaga.model_copy(update={"descricao": "100% remoto. TypeScript."})) is False
     assert eh_regime_pj_compativel(vaga.model_copy(update={"descricao": "Regime CLT, 100% remoto."})) is False
     assert eh_regime_pj_compativel(vaga.model_copy(update={"descricao": "Carteira assinada, remoto."})) is False
     assert eh_regime_pj_compativel(vaga.model_copy(update={"descricao": "CLT. Nao aceitamos PJ."})) is False
@@ -343,7 +344,7 @@ def test_gerar_queries_do_perfil_e_orquestrador(
     assert orq.coletar_todas_fontes(perfil_fixture) == []
     chamadas_linkedin = [call.kwargs["keywords"] for call in linkedin_mock.call_args_list]
     assert chamadas_linkedin[-1] == "Desenvolvedor Junior IA PJ"
-    assert chamadas_linkedin[:-1] == queries
+    assert chamadas_linkedin[:-1] == [f"{q} PJ" for q in queries[:4]]
 
     # Cobre branch autorizado da SerpAPI e priorizacao de vagas com IA
     vaga_sem_ia = VagaColetada(
@@ -372,6 +373,12 @@ def test_gerar_queries_do_perfil_e_orquestrador(
     assert resultado[1].empresa == "Trad Tech"
     assert google_mock.call_args.args[0].endswith("PJ Remoto")
     cota_mock.registrar_busca_executada.assert_called_once()
+
+    # Ao receber HTTP 429 do LinkedIn, deve interromper imediatamente as queries restantes
+    linkedin_429 = MagicMock(side_effect=ErroRateLimitLinkedIn("429"))
+    monkeypatch.setattr("agente_vagas.scrapers.orquestrador.buscar_linkedin_publico", linkedin_429)
+    orq_google.coletar_todas_fontes(perfil_fixture)
+    assert linkedin_429.call_count == 1
 
 
 def test_extrair_email_profundo_respeita_contexto_rh(monkeypatch: pytest.MonkeyPatch) -> None:

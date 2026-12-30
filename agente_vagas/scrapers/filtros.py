@@ -101,10 +101,6 @@ PADRAO_PJ_NEGADO = re.compile(
     r"(?:apenas|somente|exclusiv(?:o|amente))\s+clt|exceto\s+pj)\b",
     re.IGNORECASE,
 )
-PADRAO_CLT = re.compile(
-    r"\b(clt|carteira\s+assinada|celetista|fgts|13[ºo]?\s*sal[aá]rio)\b",
-    re.IGNORECASE,
-)
 PADRAO_JUNIOR = re.compile(r"\b(j[uú]nior|jr\.?|entry\s*-?\s*level)\b", re.IGNORECASE)
 PADRAO_PLENO = re.compile(r"\b(pleno|pl(?!\s*/\s*sql)\.?|mid\s*-?\s*level|intermediate)\b", re.IGNORECASE)
 PADRAO_INGLES_FLUENTE = re.compile(
@@ -229,11 +225,11 @@ def eh_cargo_e_nivel_permitido(vaga: VagaColetada) -> bool:
 
 
 def eh_regime_pj_compativel(vaga: VagaColetada) -> bool:
-    """Rejeita vagas exclusivamente CLT ou que vedam PJ; aceita PJ, 'CLT ou PJ' ou sem regime informado."""
+    """Exige confirmacao explicita de PJ/Contractor/Freelancer (fail-closed contra CLT e stubs)."""
     texto = f"{vaga.titulo} {vaga.descricao}"
     if PADRAO_PJ_NEGADO.search(texto):
         return False
-    return not (PADRAO_CLT.search(texto) and not PADRAO_PJ.search(texto))
+    return bool(PADRAO_PJ.search(texto))
 
 
 def eh_vaga_100_remota(vaga: VagaColetada) -> bool:
