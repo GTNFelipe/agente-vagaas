@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import cast
 
 from agente_vagas.core.seguranca import normalizar_texto, normalizar_url
 from agente_vagas.dominio.modelos import (
@@ -112,16 +111,7 @@ class SupabaseRepositorioVagas:
         linhas = _extrair_lista_dicts(resposta.data)
         if not linhas:
             return MetricasGerais()
-        linha = linhas[0]
-        return MetricasGerais(
-            total_analisadas=int(cast(int, linha.get("total_analisadas", 0))),
-            total_qualificadas=int(cast(int, linha.get("total_qualificadas", 0))),
-            total_auto_applies=int(cast(int, linha.get("total_auto_applies", 0))),
-            total_alertas_manuais=int(cast(int, linha.get("total_alertas_manuais", 0))),
-            total_descartadas=int(cast(int, linha.get("total_descartadas", 0))),
-            total_encerradas=int(cast(int, linha.get("total_encerradas", 0))),
-            media_score=float(cast(float, linha.get("media_score", 0.0))),
-        )
+        return MetricasGerais.model_validate(linhas[0])
 
     def listar_vagas_qualificadas(self, limite: int = 5, offset: int = 0) -> list[VagaRegistrada]:
         """Lista vagas qualificadas com paginacao real."""

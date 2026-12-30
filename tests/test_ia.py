@@ -11,9 +11,10 @@ from PIL import Image
 
 from agente_vagas.core.config import ConfiguracoesApp
 from agente_vagas.dominio.modelos import PerfilCandidato
+from agente_vagas.dominio.validacao_habilidades import validar_habilidades_factuais
 from agente_vagas.ia.adaptador_curriculo import AdaptadorCurriculoService
 from agente_vagas.ia.extrator_ocr import ExtratorImagemOCRService
-from agente_vagas.ia.prompt_curriculo import construir_prompt_adaptacao, validar_habilidades_factuais
+from agente_vagas.ia.prompt_curriculo import construir_prompt_adaptacao
 from agente_vagas.ia.provedores import (
     ErroLimiteTaxaIA,
     ErroProvedorIA,
@@ -104,6 +105,33 @@ def test_adaptador_sanitiza_unicode_e_faz_failover(perfil_fixture: PerfilCandida
     assert "full-stack" in analise.resumo_adaptado
     assert "Kubernetes" not in analise.habilidades_destacadas
     assert len(analise.experiencias_selecionadas[0].detalhes) == 5
+
+
+def test_adaptador_nao_devolve_alucinacoes_se_todas_bloqueadas(perfil_fixture: PerfilCandidato) -> None:
+    payload = {
+        "match_score": 85,
+        "resumo_adaptado": "Resumo",
+        "habilidades_destacadas": ["Kubernetes", "AWS Lambda", "Cypress"],
+    }
+    servico = AdaptadorCurriculoService(
+        provedores=[ProvedorIAFake(resposta_json=json.dumps(payload))],
+        max_tentativas=1,
+        espera_base_segundos=0,
+    )
+    analise = servico.adaptar("Vaga DevOps", perfil_fixture)
+    assert "Kubernetes" not in analise.habilidades_destacadas
+    assert "AWS Lambda" not in analise.habilidades_destacadas
+    assert "TypeScript" in analise.habilidades_destacadas
+
+
+def test_adaptador_failover_em_json_nao_objeto(perfil_fixture: PerfilCandidato) -> None:
+    valido = json.dumps({"match_score": 82, "resumo_adaptado": "Ok", "habilidades_destacadas": ["Python"]})
+    servico = AdaptadorCurriculoService(
+        provedores=[ProvedorIAFake(resposta_json="[]"), ProvedorIAFake(resposta_json=valido)],
+        max_tentativas=1,
+        espera_base_segundos=0,
+    )
+    assert servico.adaptar("Vaga Python", perfil_fixture).match_score == 82
 
 
 def test_extrator_ocr_usa_apenas_provedores_com_visao(tmp_path: Path) -> None:

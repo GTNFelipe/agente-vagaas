@@ -15,7 +15,10 @@ logger = logging.getLogger(__name__)
 def _extrair_descricao_erro(resposta: requests.Response) -> str:
     content_type = resposta.headers.get("content-type", "")
     if content_type.startswith("application/json"):
-        dados: object = resposta.json()
+        try:
+            dados: object = resposta.json()
+        except ValueError:
+            return resposta.text
         if isinstance(dados, dict):
             return str(dados.get("description", resposta.text))
     return resposta.text
@@ -117,7 +120,11 @@ class ClienteTelegram:
         if resp.status_code != 200:
             logger.warning("getUpdates retornou HTTP %s.", resp.status_code)
             return []
-        dados: object = resp.json()
+        try:
+            dados: object = resp.json()
+        except ValueError:
+            logger.warning("getUpdates retornou JSON invalido.")
+            return []
         if not isinstance(dados, dict):
             return []
         resultado = dados.get("result")

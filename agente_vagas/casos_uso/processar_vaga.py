@@ -125,7 +125,17 @@ class ProcessarVagaUseCase:
             caminho_dossie = gerar_dossie_markdown(vaga_com_email, analise, tmp_dir)
             caminho_carta = gerar_carta_apresentacao(vaga_com_email, analise, perfil, tmp_dir)
 
+            # Reserva a vaga no banco ANTES do SMTP para impedir Auto-Apply duplicado em falha de persistencia
+            status_inicial = StatusVaga.SOLICITADA_TELEGRAM if forcar_geracao else StatusVaga.ALERTA_MANUAL
+            vaga_id = self._repositorio.registrar_vaga(
+                vaga_com_email,
+                analise,
+                status_inicial,
+                nome_arquivo_pdf=nome_pdf,
+            )
+
             auto_applied = False
+            status = status_inicial
             if email_recrutador and self._enviador_email and self._enviador_email.esta_configurado:
                 auto_applied = self._enviador_email.enviar_candidatura(
                     vaga_com_email,
@@ -133,20 +143,20 @@ class ProcessarVagaUseCase:
                     perfil,
                     caminho_pdf,
                 )
-
-            if auto_applied:
-                status = StatusVaga.CANDIDATADO_AUTO
-            elif forcar_geracao:
-                status = StatusVaga.SOLICITADA_TELEGRAM
-            else:
-                status = StatusVaga.ALERTA_MANUAL
-
-            vaga_id = self._repositorio.registrar_vaga(
-                vaga_com_email,
-                analise,
-                status,
-                nome_arquivo_pdf=nome_pdf,
-            )
+                if auto_applied:
+                    status = StatusVaga.CANDIDATADO_AUTO
+                    try:
+                        vaga_id = self._repositorio.registrar_vaga(
+                            vaga_com_email,
+                            analise,
+                            status,
+                            nome_arquivo_pdf=nome_pdf,
+                        )
+                    except (RuntimeError, ValueError, OSError):
+                        logger.exception(
+                            "ALERTA CRITICO: SMTP enviado para vaga %s, mas falha ao atualizar status no banco.",
+                            vaga_id,
+                        )
 
             self._notificar_telegram(
                 chat_id_destino,

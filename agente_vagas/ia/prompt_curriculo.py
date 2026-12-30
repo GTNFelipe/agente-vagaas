@@ -4,10 +4,7 @@ from __future__ import annotations
 
 import json
 
-from agente_vagas.core.constantes import (
-    HABILIDADES_ALUCINACAO_BLOQUEADAS,
-    LIMITE_CARACTERES_DESCRICAO_IA,
-)
+from agente_vagas.core.constantes import LIMITE_CARACTERES_DESCRICAO_IA
 from agente_vagas.dominio.modelos import PerfilCandidato
 
 
@@ -34,28 +31,6 @@ def otimizar_perfil_para_prompt(perfil: PerfilCandidato) -> dict[str, object]:
         "idiomas": [i.model_dump() for i in perfil.idiomas],
         "experiencias": experiencias,
     }
-
-
-def validar_habilidades_factuais(habilidades_brutas: list[str], perfil: PerfilCandidato) -> list[str]:
-    """Filtra habilidades removendo alucinacoes ausentes no perfil mestre."""
-    skills_factuais = perfil.todas_habilidades_factuais()
-    alucinacoes_ativas = {
-        aluc for aluc in HABILIDADES_ALUCINACAO_BLOQUEADAS if not any(aluc in sf for sf in skills_factuais)
-    }
-
-    validadas: list[str] = []
-    vistas: set[str] = set()
-    for bruto in habilidades_brutas:
-        item = bruto.strip()
-        item_lower = item.lower()
-        if not item or item_lower in vistas:
-            continue
-        if any(aluc in item_lower for aluc in alucinacoes_ativas):
-            continue
-        if any(skill in item_lower for skill in skills_factuais) or len(validadas) < 3:
-            validadas.append(item)
-            vistas.add(item_lower)
-    return validadas
 
 
 def construir_prompt_adaptacao(descricao_vaga: str, perfil: PerfilCandidato) -> str:

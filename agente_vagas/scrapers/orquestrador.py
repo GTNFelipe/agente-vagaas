@@ -67,8 +67,10 @@ class OrquestradorScraping:
             dia_ano = hoje_brasilia().timetuple().tm_yday
             query_google = f"{queries[dia_ano % len(queries)]} Remote"
             logger.info("SerpAPI autorizada (%d/%d hoje). Query: '%s'.", buscas_hoje + 1, limite_diario, query_google)
-            coletadas.extend(buscar_google_jobs(query_google, self._chaves_serpapi))
-            self._gerenciador_cota.registrar_busca_executada()
+            vagas_google = buscar_google_jobs(query_google, self._chaves_serpapi)
+            if vagas_google:
+                coletadas.extend(vagas_google)
+                self._gerenciador_cota.registrar_busca_executada()
         else:
             logger.info("SerpAPI pulada (uso hoje: %d/%d).", buscas_hoje, limite_diario)
 

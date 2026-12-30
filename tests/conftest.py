@@ -32,21 +32,24 @@ class InMemoryRepositorioVagas:
         self.curriculos: dict[str, AnaliseIA] = {}
         self._seq = 0
 
-    def vaga_ja_existe(self, link: str | None, titulo: str, empresa: str) -> bool:
+    def _encontrar_id(self, link: str | None, titulo: str, empresa: str) -> str | None:
         link_norm = normalizar_url(link)
         titulo_norm = normalizar_texto(titulo)
         empresa_norm = normalizar_texto(empresa)
-        for v in self.vagas.values():
+        for vaga_id, v in self.vagas.items():
             if link_norm and normalizar_url(v.link) == link_norm:
-                return True
+                return vaga_id
             if (
                 titulo_norm
                 and empresa_norm
                 and normalizar_texto(v.titulo) == titulo_norm
                 and normalizar_texto(v.empresa) == empresa_norm
             ):
-                return True
-        return False
+                return vaga_id
+        return None
+
+    def vaga_ja_existe(self, link: str | None, titulo: str, empresa: str) -> bool:
+        return self._encontrar_id(link, titulo, empresa) is not None
 
     def registrar_vaga(
         self,
@@ -55,6 +58,39 @@ class InMemoryRepositorioVagas:
         status: StatusVaga,
         nome_arquivo_pdf: str | None = None,
     ) -> str:
+        existente_id = self._encontrar_id(vaga.link, vaga.titulo, vaga.empresa)
+        if existente_id is not None:
+            atual = self.vagas[existente_id]
+            novo_status = status
+            if atual.status == StatusVaga.CANDIDATADO_AUTO:
+                novo_status = atual.status
+            elif status == StatusVaga.CANDIDATADO_AUTO:
+                novo_status = status
+            elif atual.status in {StatusVaga.ALERTA_MANUAL, StatusVaga.SOLICITADA_TELEGRAM} and status in {
+                StatusVaga.DESCARTADA,
+                StatusVaga.ENCERRADA,
+            }:
+                novo_status = atual.status
+
+            novo_score = max(atual.match_score, analise.match_score if analise else 0)
+            nova_justificativa = (
+                analise.justificativa_match if analise and analise.justificativa_match else atual.justificativa
+            )
+            novo_resumo = (
+                analise.resumo_adaptado if analise and analise.resumo_adaptado else atual.resumo_adaptado
+            )
+            self.vagas[existente_id] = atual.model_copy(
+                update={
+                    "match_score": novo_score,
+                    "justificativa": nova_justificativa,
+                    "resumo_adaptado": novo_resumo,
+                    "status": novo_status,
+                }
+            )
+            if analise and nome_arquivo_pdf and existente_id not in self.curriculos:
+                self.curriculos[existente_id] = analise
+            return existente_id
+
         self._seq += 1
         vaga_id = f"uuid-{self._seq}"
         self.vagas[vaga_id] = VagaRegistrada(

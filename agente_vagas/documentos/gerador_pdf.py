@@ -16,7 +16,10 @@ from agente_vagas.dominio.modelos import (
     FormacaoAcademica,
     PerfilCandidato,
 )
-from agente_vagas.ia.prompt_curriculo import validar_habilidades_factuais
+from agente_vagas.dominio.validacao_habilidades import (
+    habilidades_fallback_perfil,
+    validar_habilidades_factuais,
+)
 
 
 def _criar_estilos() -> dict[str, ParagraphStyle]:
@@ -76,9 +79,9 @@ def _adicionar_cabecalho(story: list[Flowable], perfil: PerfilCandidato, estilos
     partes_contato = [
         formatar_para_paragrafo_pdf(perfil.cargo_atual),
         formatar_para_paragrafo_pdf(perfil.localizacao),
-        f"Email: {formatar_para_paragrafo_pdf(contato.email)}",
-        f"Tel: {formatar_para_paragrafo_pdf(contato.phone)}",
-        f"LinkedIn: {formatar_para_paragrafo_pdf(contato.linkedin)}",
+        f"Email: {formatar_para_paragrafo_pdf(contato.email)}" if contato.email.strip() else "",
+        f"Tel: {formatar_para_paragrafo_pdf(contato.phone)}" if contato.phone.strip() else "",
+        f"LinkedIn: {formatar_para_paragrafo_pdf(contato.linkedin)}" if contato.linkedin.strip() else "",
     ]
     story.append(Paragraph(f"<b>{formatar_para_paragrafo_pdf(perfil.nome)}</b>", estilos["titulo"]))
     story.append(Paragraph(" | ".join(p for p in partes_contato if p), estilos["contato"]))
@@ -95,11 +98,7 @@ def _adicionar_habilidades(
     story.append(Paragraph(f"<b>{titulo_secao}</b>", estilos["secao"]))
     validadas = validar_habilidades_factuais(analise.habilidades_destacadas, perfil)
     if not validadas:
-        for categoria in perfil.habilidades_tecnicas.values():
-            validadas.extend(categoria)
-            if len(validadas) >= 8:
-                break
-        validadas = validadas[:8]
+        validadas = habilidades_fallback_perfil(perfil, limite=8)
     texto = ", ".join(formatar_para_paragrafo_pdf(h) for h in validadas)
     story.append(Paragraph(texto, estilos["corpo"]))
     story.append(Spacer(1, 10))
@@ -137,7 +136,8 @@ def _adicionar_formacao(
         curso = formatar_para_paragrafo_pdf(form.curso)
         inst = formatar_para_paragrafo_pdf(form.instituicao)
         conc = formatar_para_paragrafo_pdf(form.conclusao)
-        story.append(Paragraph(f"<b>{curso}</b> - {inst} ({rotulo_conc}{conc})", estilos["corpo"]))
+        sufixo_conc = f" ({rotulo_conc}{conc})" if conc else ""
+        story.append(Paragraph(f"<b>{curso}</b> - {inst}{sufixo_conc}", estilos["corpo"]))
 
 
 def gerar_pdf_curriculo(perfil: PerfilCandidato, analise: AnaliseIA, caminho_saida: Path) -> Path:

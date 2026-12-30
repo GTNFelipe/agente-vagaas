@@ -43,11 +43,14 @@ def executar_ciclo_keepalive(cliente: ClienteTelegram | None, base_dir: Path = B
     """Executa uma checagem de saude e relanca `bot.py` se necessario."""
     rodando = bot_esta_rodando()
     api_ok = cliente.verificar_saude() if cliente else False
-    if rodando and api_ok:
-        logger.info("[KEEPALIVE OK] Bot ativo e API Telegram responsiva.")
-        return True
+    if rodando:
+        if api_ok:
+            logger.info("[KEEPALIVE OK] Bot ativo e API Telegram responsiva.")
+        else:
+            logger.warning("[KEEPALIVE ALERTA] Bot rodando localmente, mas API Telegram oscilando.")
+        return api_ok
 
-    logger.warning("[KEEPALIVE ALERTA] Bot offline ou API sem resposta. Relancando bot.py...")
+    logger.warning("[KEEPALIVE ALERTA] Bot offline. Relancando bot.py...")
     executavel = _localizar_executavel_python(base_dir)
     bot_script = base_dir / "bot.py"
     try:

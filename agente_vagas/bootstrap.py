@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from agente_vagas.casos_uso.enviar_historico import EnviarHistoricoUseCase
 from agente_vagas.casos_uso.executar_varredura import ExecutarVarreduraUseCase
 from agente_vagas.casos_uso.gerar_relatorio_semanal import GerarRelatorioSemanalUseCase
 from agente_vagas.casos_uso.processar_vaga import ProcessarVagaUseCase
@@ -78,6 +79,11 @@ def montar_aplicacao(config: ConfiguracoesApp | None = None) -> ContextoAplicaca
     bot_polling: BotTelegramPolling | None = None
     if telegram and cfg.telegram_chat_id:
         assistente = AssistenteChatIA(provedores, repo_vagas, gerenciador_cota)
+        enviar_historico = EnviarHistoricoUseCase(
+            repositorio=repo_vagas,
+            adaptador=adaptador,
+            telegram=telegram,
+        )
         controlador = ControladorComandosTelegram(
             chat_id_autorizado=cfg.telegram_chat_id,
             telegram=telegram,
@@ -86,9 +92,9 @@ def montar_aplicacao(config: ConfiguracoesApp | None = None) -> ContextoAplicaca
             gerenciador_cota=gerenciador_cota,
             extrator_url=extrator_url,
             extrator_ocr=extrator_ocr,
-            adaptador=adaptador,
             processar_vaga=processar_vaga,
             executar_varredura=varredura,
+            enviar_historico=enviar_historico,
             assistente_chat=assistente,
         )
         bot_polling = BotTelegramPolling(telegram, controlador)

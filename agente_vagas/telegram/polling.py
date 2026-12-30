@@ -92,6 +92,9 @@ class BotTelegramPolling:
                 except requests.RequestException as exc:
                     logger.warning("Oscilacao de rede no Telegram: %s. Aguardando 3s...", exc)
                     time.sleep(3)
+                except (RuntimeError, ValueError, OSError):
+                    logger.exception("Erro inesperado no ciclo de polling; mantendo bot ativo.")
+                    time.sleep(5)
         finally:
             trava.close()
 

@@ -104,7 +104,7 @@ CREATE TABLE public.cota_serpapi_diaria (
 );
 
 -- ------------------------------------------------------------------------------
--- 7. FUNCAO RPC: escrita atomica em vagas + curriculos + dossies
+-- 7. FUNCAO RPC: escrita atomica e concorrente em vagas + curriculos + dossies
 -- ------------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.registrar_vaga_completa(
     p_titulo TEXT,
@@ -131,15 +131,30 @@ AS $$
 DECLARE
     v_vaga_id UUID;
 BEGIN
-    -- Tenta reaproveitar vaga ja existente pelo link normalizado (se preenchido)
-    IF p_link_normalizado IS NOT NULL AND p_link_normalizado <> '' THEN
+    -- Insercao idempotente segura sob concorrencia (cron vs Telegram)
+    INSERT INTO public.vagas (
+        titulo, titulo_normalizado, empresa, empresa_normalizada,
+        link, link_normalizado, descricao, fonte,
+        match_score, justificativa, resumo_adaptado, status
+    )
+    VALUES (
+        p_titulo, p_titulo_normalizado, p_empresa, p_empresa_normalizada,
+        NULLIF(p_link, ''), NULLIF(p_link_normalizado, ''),
+        COALESCE(p_descricao, ''), COALESCE(p_fonte, 'desconhecida'),
+        COALESCE(p_match_score, 0), COALESCE(p_justificativa, ''),
+        COALESCE(p_resumo_adaptado, ''), p_status
+    )
+    ON CONFLICT DO NOTHING
+    RETURNING id INTO v_vaga_id;
+
+    -- Se houve conflito, localiza o registro existente por link normalizado ou par (titulo, empresa)
+    IF v_vaga_id IS NULL AND p_link_normalizado IS NOT NULL AND p_link_normalizado <> '' THEN
         SELECT id INTO v_vaga_id
         FROM public.vagas
         WHERE link_normalizado = p_link_normalizado
         LIMIT 1;
     END IF;
 
-    -- Caso nao exista pelo link, tenta pelo par (titulo, empresa)
     IF v_vaga_id IS NULL THEN
         SELECT id INTO v_vaga_id
         FROM public.vagas
@@ -148,37 +163,31 @@ BEGIN
         LIMIT 1;
     END IF;
 
-    IF v_vaga_id IS NULL THEN
-        INSERT INTO public.vagas (
-            titulo, titulo_normalizado, empresa, empresa_normalizada,
-            link, link_normalizado, descricao, fonte,
-            match_score, justificativa, resumo_adaptado, status
-        )
-        VALUES (
-            p_titulo, p_titulo_normalizado, p_empresa, p_empresa_normalizada,
-            NULLIF(p_link, ''), NULLIF(p_link_normalizado, ''),
-            COALESCE(p_descricao, ''), COALESCE(p_fonte, 'desconhecida'),
-            COALESCE(p_match_score, 0), COALESCE(p_justificativa, ''),
-            COALESCE(p_resumo_adaptado, ''), p_status
-        )
-        RETURNING id INTO v_vaga_id;
-    ELSE
-        UPDATE public.vagas
-        SET match_score = GREATEST(match_score, COALESCE(p_match_score, 0)),
-            justificativa = CASE WHEN COALESCE(p_justificativa, '') <> '' THEN p_justificativa ELSE justificativa END,
-            resumo_adaptado = CASE WHEN COALESCE(p_resumo_adaptado, '') <> '' THEN p_resumo_adaptado ELSE resumo_adaptado END,
-            status = p_status
-        WHERE id = v_vaga_id;
-    END IF;
+    -- Nunca regride status terminal 'candidatado_auto' nem rebaixa vaga qualificada para descartada/encerrada
+    UPDATE public.vagas
+    SET match_score = GREATEST(match_score, COALESCE(p_match_score, 0)),
+        justificativa = CASE WHEN COALESCE(p_justificativa, '') <> '' THEN p_justificativa ELSE justificativa END,
+        resumo_adaptado = CASE WHEN COALESCE(p_resumo_adaptado, '') <> '' THEN p_resumo_adaptado ELSE resumo_adaptado END,
+        status = CASE
+            WHEN status = 'candidatado_auto' THEN status
+            WHEN p_status = 'candidatado_auto' THEN p_status
+            WHEN status IN ('alerta_manual', 'solicitada_telegram') AND p_status IN ('descartada', 'encerrada') THEN status
+            ELSE p_status
+        END
+    WHERE id = v_vaga_id;
 
     IF p_conteudo_curriculo IS NOT NULL AND p_nome_arquivo_pdf IS NOT NULL THEN
-        INSERT INTO public.curriculos_gerados (vaga_id, nome_arquivo, conteudo_json)
-        VALUES (v_vaga_id, p_nome_arquivo_pdf, p_conteudo_curriculo);
+        IF NOT EXISTS (SELECT 1 FROM public.curriculos_gerados WHERE vaga_id = v_vaga_id) THEN
+            INSERT INTO public.curriculos_gerados (vaga_id, nome_arquivo, conteudo_json)
+            VALUES (v_vaga_id, p_nome_arquivo_pdf, p_conteudo_curriculo);
+        END IF;
     END IF;
 
     IF p_conteudo_dossie IS NOT NULL THEN
-        INSERT INTO public.dossies_entrevista (vaga_id, resumo_empresa, conteudo_json)
-        VALUES (v_vaga_id, COALESCE(p_justificativa, ''), p_conteudo_dossie);
+        IF NOT EXISTS (SELECT 1 FROM public.dossies_entrevista WHERE vaga_id = v_vaga_id) THEN
+            INSERT INTO public.dossies_entrevista (vaga_id, resumo_empresa, conteudo_json)
+            VALUES (v_vaga_id, '', p_conteudo_dossie);
+        END IF;
     END IF;
 
     RETURN v_vaga_id;

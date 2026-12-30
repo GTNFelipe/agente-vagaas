@@ -9,6 +9,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from agente_vagas.bootstrap import montar_aplicacao
+from agente_vagas.casos_uso.enviar_historico import EnviarHistoricoUseCase
 from agente_vagas.casos_uso.executar_varredura import ExecutarVarreduraUseCase
 from agente_vagas.casos_uso.processar_vaga import ProcessarVagaUseCase
 from agente_vagas.casos_uso.relatorio_diario_cli import executar_relatorio_diario
@@ -29,7 +30,7 @@ from agente_vagas.scrapers.fontes import (
 )
 from agente_vagas.telegram.chat_ia import AssistenteChatIA
 from agente_vagas.telegram.comandos import ControladorComandosTelegram
-from agente_vagas.telegram.polling import BotTelegramPolling, adquirir_trava_instancia
+from agente_vagas.telegram.polling import BotTelegramPolling, adquirir_trava_instancia, prevenir_sono_sistema
 from tests.conftest import InMemoryRepositorioCotaSerpApi, InMemoryRepositorioVagas, ProvedorIAFake
 
 
@@ -218,6 +219,7 @@ def test_comandos_telegram_foto_historico_vaga_e_buscar(
         chat_id_padrao="999",
         delay_entre_vagas=0,
     )
+    historico = EnviarHistoricoUseCase(repositorio=repo, adaptador=adaptador, telegram=telegram_mock)
     controlador = ControladorComandosTelegram(
         chat_id_autorizado="999",
         telegram=telegram_mock,
@@ -226,9 +228,9 @@ def test_comandos_telegram_foto_historico_vaga_e_buscar(
         gerenciador_cota=cota,
         extrator_url=extrator_mock,
         extrator_ocr=ocr_mock,
-        adaptador=adaptador,
         processar_vaga=processar_vaga,
         executar_varredura=varredura,
+        enviar_historico=historico,
         assistente_chat=AssistenteChatIA([provedor], repo, cota),
     )
 
@@ -270,7 +272,45 @@ def test_polling_ciclo_e_trava() -> None:
     assert trava is not None
     porta_ocupada = trava.getsockname()[1]
     assert adquirir_trava_instancia(porta=porta_ocupada) is None
+
+    # Se a porta ja estiver ocupada, iniciar() deve retornar imediatamente sem entrar em loop
+    polling_ocupado = BotTelegramPolling(telegram_mock, controlador_mock, porta_trava=porta_ocupada)
+    polling_ocupado.iniciar()
+    assert telegram_mock.obter_updates.call_count == 1
+    prevenir_sono_sistema()
     trava.close()
+
+
+def test_cliente_telegram_erros_409_json_invalido_e_anexo_ok(tmp_path: Path) -> None:
+    sessao = MagicMock()
+    sessao.get.return_value = MagicMock(status_code=409)
+    cliente = ClienteTelegram("token-123", sessao=sessao)
+    assert cliente.obter_updates(0) == []
+
+    resp_json_ruim = MagicMock(status_code=200)
+    resp_json_ruim.json.side_effect = ValueError("json ruim")
+    sessao.get.return_value = resp_json_ruim
+    assert cliente.obter_updates(0) == []
+
+    sessao.get.return_value = MagicMock(status_code=500)
+    assert cliente.obter_updates(0) == []
+    assert cliente.baixar_arquivo("fid", tmp_path / "x.jpg") is False
+    assert cliente.verificar_saude() is False
+
+    import requests
+
+    sessao.get.side_effect = requests.RequestException("offline")
+    assert cliente.baixar_arquivo("fid", tmp_path / "x.jpg") is False
+    assert cliente.verificar_saude() is False
+
+    arquivo = tmp_path / "cv.pdf"
+    arquivo.write_bytes(b"%PDF")
+    sessao.post.return_value = MagicMock(status_code=200)
+    assert cliente.enviar_documento("999", arquivo, legenda="<b>CV</b>") is True
+
+    sessao.post.side_effect = requests.RequestException("rede")
+    assert cliente.enviar_mensagem("999", "oi") is False
+    assert cliente.enviar_documento("999", arquivo) is False
 
 
 def test_bootstrap_logging_e_relatorio_diario_cli(monkeypatch: pytest.MonkeyPatch) -> None:

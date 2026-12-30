@@ -17,7 +17,11 @@ from agente_vagas.core.constantes import (
 )
 from agente_vagas.documentos.sanitizador import sanitizar_objeto_json
 from agente_vagas.dominio.modelos import AnaliseIA, ExperienciaProfissional, PerfilCandidato
-from agente_vagas.ia.prompt_curriculo import construir_prompt_adaptacao, validar_habilidades_factuais
+from agente_vagas.dominio.validacao_habilidades import (
+    habilidades_fallback_perfil,
+    validar_habilidades_factuais,
+)
+from agente_vagas.ia.prompt_curriculo import construir_prompt_adaptacao
 from agente_vagas.ia.provedores import ErroLimiteTaxaIA, ErroProvedorIA, ProvedorIA
 
 logger = logging.getLogger(__name__)
@@ -88,7 +92,7 @@ class AdaptadorCurriculoService:
                 except ErroLimiteTaxaIA as exc:
                     ultimo_erro = exc
                     logger.warning("Rate limit em '%s' (%s). Tentando proximo...", provedor.modelo, provedor.nome)
-                except (ErroProvedorIA, json.JSONDecodeError, ValidationError, ValueError) as exc:
+                except (ErroProvedorIA, json.JSONDecodeError, ValidationError, ValueError, TypeError) as exc:
                     ultimo_erro = exc
                     logger.warning("Falha em '%s' (%s): %s. Tentando proximo...", provedor.modelo, provedor.nome, exc)
 
@@ -109,11 +113,13 @@ class AdaptadorCurriculoService:
         analise = AnaliseIA.model_validate(sanitizado)
 
         habilidades_validas = validar_habilidades_factuais(analise.habilidades_destacadas, perfil)
+        if not habilidades_validas:
+            habilidades_validas = habilidades_fallback_perfil(perfil, limite=6)
         experiencias_assertivas = _garantir_experiencias_assertivas(analise, perfil)
 
         return analise.model_copy(
             update={
-                "habilidades_destacadas": habilidades_validas or analise.habilidades_destacadas,
+                "habilidades_destacadas": habilidades_validas,
                 "experiencias_selecionadas": experiencias_assertivas,
             }
         )

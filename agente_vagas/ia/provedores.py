@@ -15,6 +15,7 @@ from agente_vagas.core.constantes import (
     TIMEOUT_API_GEMINI_SEGUNDOS,
     TIMEOUT_API_GROQ_SEGUNDOS,
 )
+from agente_vagas.core.http_client import criar_sessao_http
 
 logger = logging.getLogger(__name__)
 
@@ -95,7 +96,7 @@ class ProvedorGeminiHTTP:
         self._api_key = api_key
         self._modelo = modelo
         self._timeout = timeout
-        self._sessao = sessao or requests.Session()
+        self._sessao = sessao or criar_sessao_http(retries=1, backoff_factor=0.3)
 
     @property
     def nome(self) -> str:
@@ -124,7 +125,11 @@ class ProvedorGeminiHTTP:
             raise ErroLimiteTaxaIA(f"Rate limit (429) no Gemini ({self._modelo}).")
         if resposta.status_code >= 400:
             raise ErroProvedorIA(f"Gemini ({self._modelo}) retornou HTTP {resposta.status_code}.")
-        return _extrair_texto_resposta_gemini(resposta.json())
+        try:
+            dados: object = resposta.json()
+        except ValueError as exc:
+            raise ErroProvedorIA(f"Gemini ({self._modelo}) retornou JSON invalido.") from exc
+        return _extrair_texto_resposta_gemini(dados)
 
     def gerar_texto(
         self,
@@ -208,6 +213,8 @@ class ProvedorGroq:
         except GroqError as exc:
             raise ErroProvedorIA(f"Erro da Groq ({self._modelo}): {exc}") from exc
 
+        if not resposta.choices:
+            raise ErroProvedorIA(f"Groq ({self._modelo}) nao retornou escolhas.")
         conteudo = resposta.choices[0].message.content
         if not conteudo or not conteudo.strip():
             raise ErroProvedorIA(f"Groq ({self._modelo}) retornou resposta vazia.")
@@ -226,6 +233,8 @@ class ProvedorGroq:
         except GroqError as exc:
             raise ErroProvedorIA(f"Erro da Groq ({self._modelo}): {exc}") from exc
 
+        if not resposta.choices:
+            raise ErroProvedorIA(f"Groq ({self._modelo}) nao retornou escolhas JSON.")
         conteudo = resposta.choices[0].message.content
         if not conteudo or not conteudo.strip():
             raise ErroProvedorIA(f"Groq ({self._modelo}) retornou JSON vazio.")
@@ -257,6 +266,8 @@ class ProvedorGroq:
         except GroqError as exc:
             raise ErroProvedorIA(f"Erro no OCR Groq ({self._modelo}): {exc}") from exc
 
+        if not resposta.choices:
+            raise ErroProvedorIA(f"OCR Groq ({self._modelo}) nao retornou escolhas.")
         conteudo = resposta.choices[0].message.content
         if not conteudo or not conteudo.strip():
             raise ErroProvedorIA(f"OCR Groq ({self._modelo}) retornou texto vazio.")

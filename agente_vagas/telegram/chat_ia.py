@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Sequence
 
-from agente_vagas.core.datas import inicio_dia_brasilia_em_utc
+from agente_vagas.core.datas import FUSO_BRASILIA, inicio_dia_brasilia_em_utc
 from agente_vagas.documentos.sanitizador import sanitizar_texto_para_pdf
 from agente_vagas.dominio.modelos import PerfilCandidato
 from agente_vagas.ia.provedores import ErroLimiteTaxaIA, ErroProvedorIA, ProvedorIA
@@ -68,7 +68,7 @@ class AssistenteChatIA:
         linhas_aprovadas = (
             "\n".join(
                 f"- {v.titulo} | {v.empresa} | Status: {v.status.value} "
-                f"({v.criado_em.date() if v.criado_em else 'N/A'})"
+                f"({v.criado_em.astimezone(FUSO_BRASILIA).date() if v.criado_em else 'N/A'})"
                 for v in qualificadas
             )
             or "Nenhuma vaga qualificada no historico."

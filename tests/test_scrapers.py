@@ -148,7 +148,12 @@ def test_extrator_url_json_ld_gupy_e_ssrf(monkeypatch: pytest.MonkeyPatch) -> No
     assert extrator.extrair_email_profundo("https://techcorp.com/vagas/1") is None
 
 
-def test_buscar_rss_stdlib_e_github_com_token() -> None:
+def test_buscar_rss_stdlib_e_github_com_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda *_args, **_kwargs: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))],
+    )
     xml_rss = (
         b"<rss><channel><item>"
         b"<title>Dev Backend Junior</title>"
@@ -161,6 +166,7 @@ def test_buscar_rss_stdlib_e_github_com_token() -> None:
     vagas_rss = buscar_rss_feed(("https://remotar.com.br/feed/",), sessao=sessao)
     assert len(vagas_rss) == 1
     assert vagas_rss[0].titulo == "Dev Backend Junior"
+    assert buscar_rss_feed(("http://127.0.0.1/feed.xml",), sessao=sessao) == []
 
     sessao.get.return_value = MagicMock(
         status_code=200,

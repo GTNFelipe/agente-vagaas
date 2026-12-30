@@ -9,19 +9,13 @@ import threading
 from collections.abc import Callable
 from pathlib import Path
 
+from agente_vagas.casos_uso.enviar_historico import EnviarHistoricoUseCase
 from agente_vagas.casos_uso.executar_varredura import ExecutarVarreduraUseCase
 from agente_vagas.casos_uso.processar_vaga import ProcessarVagaUseCase
-from agente_vagas.core.constantes import (
-    MAX_ITENS_HISTORICO_POR_CONSULTA,
-    PERIODICIDADE_VARREDURA_DESCRICAO,
-    SCORE_MINIMO_QUALIFICACAO,
-    TAMANHO_PAGINA_HISTORICO_PADRAO,
-)
+from agente_vagas.core.constantes import PERIODICIDADE_VARREDURA_DESCRICAO, SCORE_MINIMO_QUALIFICACAO
 from agente_vagas.core.datas import inicio_dia_brasilia_em_utc
-from agente_vagas.core.seguranca import escapar_html, escapar_url_html, sanitizar_nome_arquivo
-from agente_vagas.documentos.gerador_pdf import gerar_pdf_curriculo
+from agente_vagas.core.seguranca import escapar_html
 from agente_vagas.dominio.modelos import PerfilCandidato, VagaColetada
-from agente_vagas.ia.adaptador_curriculo import AdaptadorCurriculoService
 from agente_vagas.ia.extrator_ocr import ExtratorImagemOCRService
 from agente_vagas.ia.provedores import ErroProvedorIA
 from agente_vagas.notificacoes.formatadores import formatar_bloco_cota_serpapi, formatar_relatorio_diario
@@ -30,25 +24,15 @@ from agente_vagas.repositorios.contratos import RepositorioVagas
 from agente_vagas.scrapers.cota_serpapi import GerenciadorCotaSerpApi
 from agente_vagas.scrapers.extrator_url import ExtratorUrlService
 from agente_vagas.telegram.chat_ia import AssistenteChatIA
+from agente_vagas.telegram.parser_entrada import (
+    eh_conteudo_vaga,
+    extrair_chat_id,
+    extrair_file_id_maior_foto,
+    extrair_titulo_e_empresa,
+    parsear_limite_historico,
+)
 
 logger = logging.getLogger(__name__)
-
-DOMINIOS_VAGAS: tuple[str, ...] = (
-    "linkedin.com", "lnkd.in", "gupy.io", "greenhouse.io", "lever.co",
-    "vagas.com", "indeed.com", "catho.com", "infojobs.com", "glassdoor.com",
-    "trampos.co", "programathor.com", "workana.com", "remotar.com",
-    "remotamente.com.br", "kenoby.com",
-)
-
-PALAVRAS_CHAVE_VAGA: tuple[str, ...] = (
-    "vaga", "requisitos", "experiência", "experiencia", "habilidades", "salário",
-    "salario", "benefícios", "beneficios", "contratação", "contratacao",
-    "requirements", "experience", "sênior", "senior", "pleno", "junior", "júnior",
-    "clt", "pj", "responsabilidades", "qualificações", "qualificacoes", "atividades",
-    "candidatar", "job", "developer", "desenvolvedor", "desenvolvedora", "engenheiro",
-    "engenheira", "analista", "full stack", "fullstack", "backend", "frontend",
-    "estamos buscando", "oportunidade",
-)
 
 MENU_AJUDA = (
     "🤖 <b>[MENU DO AGENTE DE VAGAS]</b>\n\n"
@@ -61,52 +45,6 @@ MENU_AJUDA = (
     "❓ /ajuda - Exibe este menu.\n\n"
     "💡 Voce tambem pode enviar links, textos ou prints de vagas diretamente no chat!"
 )
-
-
-def eh_conteudo_vaga(texto: str, url: str = "") -> bool:
-    """Identifica se o link ou texto recebido parece ser uma vaga de emprego."""
-    if url and any(dom in url.lower() for dom in DOMINIOS_VAGAS):
-        return True
-    texto_lower = texto.lower()
-    return sum(1 for kw in PALAVRAS_CHAVE_VAGA if kw in texto_lower) >= 2
-
-
-def _extrair_titulo_e_empresa(texto_vaga: str) -> tuple[str, str]:
-    titulo = "Vaga Solicitada via Telegram"
-    empresa = "Empresa via Telegram"
-    linhas = [linha.strip() for linha in texto_vaga.split("\n") if linha.strip()]
-    for linha in linhas[:15]:
-        lower = linha.lower()
-        if lower.startswith(("vaga:", "cargo:", "título:", "titulo:")):
-            titulo = linha.split(":", 1)[1].strip() or titulo
-        elif lower.startswith("empresa:"):
-            empresa = linha.split(":", 1)[1].strip() or empresa
-    if titulo == "Vaga Solicitada via Telegram":
-        for linha in linhas[:8]:
-            if linha.startswith(("[", "🔗")):
-                continue
-            if 5 <= len(linha) <= 75 and not linha.lower().startswith(("descriç", "agree", "sign in", "skip to")):
-                titulo = linha
-                break
-    return titulo, empresa
-
-
-def _extrair_chat_id(mensagem: dict[str, object]) -> str:
-    chat = mensagem.get("chat")
-    if not isinstance(chat, dict):
-        return ""
-    chat_id = chat.get("id")
-    return str(chat_id).strip() if chat_id is not None else ""
-
-
-def _extrair_file_id_maior_foto(foto_obj: object) -> str | None:
-    if not isinstance(foto_obj, list) or not foto_obj:
-        return None
-    ultima = foto_obj[-1]
-    if not isinstance(ultima, dict):
-        return None
-    file_id = ultima.get("file_id")
-    return str(file_id) if isinstance(file_id, str) and file_id else None
 
 
 class ControladorComandosTelegram:
@@ -122,9 +60,9 @@ class ControladorComandosTelegram:
         gerenciador_cota: GerenciadorCotaSerpApi,
         extrator_url: ExtratorUrlService,
         extrator_ocr: ExtratorImagemOCRService,
-        adaptador: AdaptadorCurriculoService,
         processar_vaga: ProcessarVagaUseCase,
         executar_varredura: ExecutarVarreduraUseCase,
+        enviar_historico: EnviarHistoricoUseCase,
         assistente_chat: AssistenteChatIA,
     ) -> None:
         self._chat_id_autorizado = chat_id_autorizado.strip()
@@ -134,9 +72,9 @@ class ControladorComandosTelegram:
         self._gerenciador_cota = gerenciador_cota
         self._extrator_url = extrator_url
         self._extrator_ocr = extrator_ocr
-        self._adaptador = adaptador
         self._processar_vaga = processar_vaga
         self._executar_varredura = executar_varredura
+        self._enviar_historico = enviar_historico
         self._assistente_chat = assistente_chat
         self._lock_busca = threading.Lock()
         self._busca_em_andamento = False
@@ -155,11 +93,11 @@ class ControladorComandosTelegram:
         mensagem = update.get("message")
         if not isinstance(mensagem, dict):
             return
-        chat_id = _extrair_chat_id(mensagem)
+        chat_id = extrair_chat_id(mensagem)
         if not self._esta_autorizado(chat_id):
             return
 
-        file_id_foto = _extrair_file_id_maior_foto(mensagem.get("photo"))
+        file_id_foto = extrair_file_id_maior_foto(mensagem.get("photo"))
         legenda = str(mensagem.get("caption") or "").strip()
         if file_id_foto:
             self._despachar(self._processar_foto, (chat_id, file_id_foto, legenda), assincrono)
@@ -187,14 +125,12 @@ class ControladorComandosTelegram:
         if cmd in {"/start", "/ajuda", "/help"}:
             self._telegram.enviar_mensagem(chat_id, MENU_AJUDA)
         elif cmd == "/status":
-            self._enviar_status(chat_id)
+            self._despachar(self._enviar_status, (chat_id,), assincrono)
         elif cmd == "/relatorio":
-            metricas = self._repositorio.obter_metricas(desde_utc=inicio_dia_brasilia_em_utc())
-            cota = self._gerenciador_cota.consultar_cota()
-            self._telegram.enviar_mensagem(chat_id, formatar_relatorio_diario(metricas, cota, automatico=False))
+            self._despachar(self._enviar_relatorio, (chat_id,), assincrono)
         elif cmd in {"/historico", "/vagas"}:
-            limite = _parsear_limite_historico(arg)
-            self._despachar(self._enviar_historico, (chat_id, limite), assincrono)
+            limite = parsear_limite_historico(arg)
+            self._despachar(self._worker_historico, (chat_id, limite), assincrono)
         elif cmd == "/buscar":
             self._iniciar_busca(chat_id, assincrono=assincrono)
         elif cmd in {"/vaga", "/analisar"}:
@@ -206,18 +142,40 @@ class ControladorComandosTelegram:
             self._telegram.enviar_mensagem(chat_id, "⚠️ Comando nao reconhecido. Use /ajuda.")
 
     def _enviar_status(self, chat_id: str) -> None:
-        metricas = self._repositorio.obter_metricas(desde_utc=None)
-        cota = self._gerenciador_cota.consultar_cota()
-        msg = (
-            "📊 <b>[STATUS DO AGENTE DE VAGAS]</b>\n\n"
-            f"🔍 <b>Vagas Analisadas:</b> {metricas.total_analisadas}\n"
-            f"🎯 <b>Vagas Qualificadas (Match &gt;= {SCORE_MINIMO_QUALIFICACAO}%):</b> {metricas.total_qualificadas}\n"
-            f"🤖 <b>Auto-Applies Efetuados:</b> {metricas.total_auto_applies}\n\n"
-            "💳 <b>[COTA SERPAPI AO VIVO]</b>\n"
-            f"{formatar_bloco_cota_serpapi(cota)}\n\n"
-            f"🟢 <i>Periodicidade: {escapar_html(PERIODICIDADE_VARREDURA_DESCRICAO)}.</i>"
-        )
-        self._telegram.enviar_mensagem(chat_id, msg)
+        try:
+            metricas = self._repositorio.obter_metricas(desde_utc=None)
+            cota = self._gerenciador_cota.consultar_cota()
+            msg = (
+                "📊 <b>[STATUS DO AGENTE DE VAGAS]</b>\n\n"
+                f"🔍 <b>Vagas Analisadas:</b> {metricas.total_analisadas}\n"
+                f"🎯 <b>Vagas Qualificadas (Match &gt;= {SCORE_MINIMO_QUALIFICACAO}%):</b> "
+                f"{metricas.total_qualificadas}\n"
+                f"🤖 <b>Auto-Applies Efetuados:</b> {metricas.total_auto_applies}\n\n"
+                "💳 <b>[COTA SERPAPI AO VIVO]</b>\n"
+                f"{formatar_bloco_cota_serpapi(cota)}\n\n"
+                f"🟢 <i>Periodicidade: {escapar_html(PERIODICIDADE_VARREDURA_DESCRICAO)}.</i>"
+            )
+            self._telegram.enviar_mensagem(chat_id, msg)
+        except (RuntimeError, ValueError, OSError):
+            logger.exception("Erro ao gerar /status no Telegram.")
+            self._telegram.enviar_mensagem(chat_id, "❌ Erro interno ao consultar status.")
+
+    def _enviar_relatorio(self, chat_id: str) -> None:
+        try:
+            metricas = self._repositorio.obter_metricas(desde_utc=inicio_dia_brasilia_em_utc())
+            cota = self._gerenciador_cota.consultar_cota()
+            self._telegram.enviar_mensagem(chat_id, formatar_relatorio_diario(metricas, cota, automatico=False))
+        except (RuntimeError, ValueError, OSError):
+            logger.exception("Erro ao gerar /relatorio no Telegram.")
+            self._telegram.enviar_mensagem(chat_id, "❌ Erro interno ao gerar relatorio.")
+
+    def _worker_historico(self, chat_id: str, limite: int) -> None:
+        try:
+            perfil = self._carregador_perfil()
+            self._enviar_historico.executar(chat_id, perfil, limite)
+        except (RuntimeError, ValueError, OSError):
+            logger.exception("Erro ao carregar perfil para /historico.")
+            self._telegram.enviar_mensagem(chat_id, "❌ Erro interno ao carregar historico.")
 
     def _iniciar_busca(self, chat_id: str, *, assincrono: bool) -> None:
         with self._lock_busca:
@@ -264,9 +222,13 @@ class ControladorComandosTelegram:
         urls = re.findall(r"(https?://[^\s]+)", texto)
         if urls:
             url_alvo = urls[0].rstrip(".,;)>]")
+            extra = texto.replace(url_alvo, "").strip()
             self._telegram.enviar_mensagem(chat_id, "🔗 <b>[LINK DETECTADO]</b> Acessando link...")
             raspado = self._extrator_url.extrair_texto_url(url_alvo)
             if not raspado:
+                if forcar_vaga and len(extra) >= 80:
+                    self._processar_vaga_direta(chat_id, extra, url_origem=url_alvo)
+                    return
                 self._telegram.enviar_mensagem(
                     chat_id,
                     "⚠️ Nao foi possivel ler o link diretamente. Cole o texto da vaga ou envie um print.",
@@ -275,7 +237,6 @@ class ControladorComandosTelegram:
                     self._responder_chat(chat_id, texto)
                 return
             if forcar_vaga or eh_conteudo_vaga(raspado, url=url_alvo):
-                extra = texto.replace(url_alvo, "").strip()
                 final = f"{extra}\n\n[CONTEUDO DO LINK]:\n{raspado}".strip() if extra else raspado
                 self._processar_vaga_direta(chat_id, final, url_origem=url_alvo)
             else:
@@ -289,14 +250,8 @@ class ControladorComandosTelegram:
 
     def _processar_vaga_direta(self, chat_id: str, texto_vaga: str, url_origem: str) -> None:
         self._telegram.enviar_mensagem(chat_id, "⏳ Analisando vaga e gerando CV, Dossie e Carta...")
-        titulo, empresa = _extrair_titulo_e_empresa(texto_vaga)
-        vaga = VagaColetada(
-            titulo=titulo,
-            empresa=empresa,
-            link=url_origem,
-            descricao=texto_vaga,
-            fonte="Telegram",
-        )
+        titulo, empresa = extrair_titulo_e_empresa(texto_vaga)
+        vaga = VagaColetada(titulo=titulo, empresa=empresa, link=url_origem, descricao=texto_vaga, fonte="Telegram")
         try:
             perfil = self._carregador_perfil()
             self._processar_vaga.processar(vaga, perfil, forcar_geracao=True, chat_id_destino=chat_id)
@@ -313,49 +268,3 @@ class ControladorComandosTelegram:
         except (ErroProvedorIA, RuntimeError, ValueError, OSError):
             logger.exception("Falha ao responder chat IA no Telegram.")
             self._telegram.enviar_mensagem(chat_id, "❌ Ops! Falha ao gerar resposta. Tente novamente.")
-
-    def _enviar_historico(self, chat_id: str, limite: int) -> None:
-        try:
-            vagas = self._repositorio.listar_vagas_qualificadas(limite=limite, offset=0)
-            if not vagas:
-                self._telegram.enviar_mensagem(chat_id, "ℹ️ Nenhuma vaga qualificada registrada ainda.")
-                return
-            perfil = self._carregador_perfil()
-            self._telegram.enviar_mensagem(
-                chat_id,
-                f"📋 <b>[HISTORICO]</b> Exibindo as ultimas <b>{len(vagas)}</b> vaga(s) qualificada(s)...",
-            )
-            candidato_limpo = sanitizar_nome_arquivo(perfil.nome, limite=30, padrao="CANDIDATO")
-            with tempfile.TemporaryDirectory() as tmp_dir:
-                for idx, vaga in enumerate(vagas, start=1):
-                    analise = self._repositorio.obter_analise_curriculo(vaga.id)
-                    if analise is None:
-                        analise = self._adaptador.adaptar(vaga.descricao or vaga.titulo, perfil)
-                    empresa_limpa = sanitizar_nome_arquivo(vaga.empresa, limite=30, padrao="Empresa")
-                    caminho_pdf = gerar_pdf_curriculo(
-                        perfil,
-                        analise,
-                        Path(tmp_dir) / f"CV_{candidato_limpo}_{empresa_limpa}.pdf",
-                    )
-                    url_segura = escapar_url_html(vaga.link)
-                    link_html = (
-                        f'<a href="{url_segura}">🔗 Abrir Anuncio da Vaga</a>' if url_segura else "<i>Sem link</i>"
-                    )
-                    data_str = vaga.criado_em.date().isoformat() if vaga.criado_em else "N/A"
-                    legenda = (
-                        f"<b>{idx}. {escapar_html(vaga.titulo)}</b>\n"
-                        f"🏢 <b>Empresa:</b> {escapar_html(vaga.empresa)}\n"
-                        f"🎯 <b>Match:</b> {vaga.match_score}%\n"
-                        f"📅 <b>Data:</b> {data_str}\n"
-                        f"{link_html}"
-                    )
-                    self._telegram.enviar_documento(chat_id, caminho_pdf, legenda=legenda)
-        except (ErroProvedorIA, RuntimeError, ValueError, OSError):
-            logger.exception("Erro ao enviar historico de vagas.")
-            self._telegram.enviar_mensagem(chat_id, "❌ Erro interno ao carregar historico.")
-
-
-def _parsear_limite_historico(arg: str) -> int:
-    if not arg.isdigit():
-        return TAMANHO_PAGINA_HISTORICO_PADRAO
-    return max(1, min(int(arg), MAX_ITENS_HISTORICO_POR_CONSULTA))

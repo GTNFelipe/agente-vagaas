@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from unittest.mock import MagicMock
 
+from agente_vagas.casos_uso.enviar_historico import EnviarHistoricoUseCase
 from agente_vagas.casos_uso.executar_varredura import ExecutarVarreduraUseCase
 from agente_vagas.casos_uso.gerar_relatorio_semanal import GerarRelatorioSemanalUseCase
 from agente_vagas.casos_uso.processar_vaga import ProcessarVagaUseCase
@@ -13,7 +14,8 @@ from agente_vagas.ia.adaptador_curriculo import AdaptadorCurriculoService
 from agente_vagas.ia.extrator_ocr import ExtratorImagemOCRService
 from agente_vagas.scrapers.cota_serpapi import GerenciadorCotaSerpApi
 from agente_vagas.telegram.chat_ia import AssistenteChatIA
-from agente_vagas.telegram.comandos import ControladorComandosTelegram, eh_conteudo_vaga
+from agente_vagas.telegram.comandos import ControladorComandosTelegram
+from agente_vagas.telegram.parser_entrada import eh_conteudo_vaga
 from tests.conftest import InMemoryRepositorioCotaSerpApi, InMemoryRepositorioVagas, ProvedorIAFake
 
 
@@ -59,7 +61,22 @@ def test_processar_vaga_limiar_79_vs_80_e_auto_apply(
     assert res_79.status == StatusVaga.DESCARTADA
     email_mock.enviar_candidatura.assert_not_called()
 
-    # Score 80 -> qualificada + Auto-Apply com perfil real
+    # Score 80 -> qualificada + Auto-Apply com perfil real (vaga distinta)
+    vaga_80 = vaga_fixture.model_copy(
+        update={
+            "titulo": "Desenvolvedor Backend Junior",
+            "empresa": "Empresa Beta",
+            "link": "https://exemplo.com/vagas/456",
+        }
+    )
+
+    def _verificar_reserva_e_enviar(*_args: object, **_kwargs: object) -> bool:
+        assert len(repo.vagas) == 2
+        assert repo.vaga_ja_existe(vaga_80.link, vaga_80.titulo, vaga_80.empresa) is True
+        return True
+
+    email_mock.enviar_candidatura.side_effect = _verificar_reserva_e_enviar
+
     uc_80 = ProcessarVagaUseCase(
         adaptador=AdaptadorCurriculoService([ProvedorIAFake(resposta_json=_json_analise(80))], espera_base_segundos=0),
         repositorio=repo,
@@ -68,10 +85,14 @@ def test_processar_vaga_limiar_79_vs_80_e_auto_apply(
         cliente_telegram=telegram_mock,
         chat_id_padrao="999",
     )
-    res_80 = uc_80.processar(vaga_fixture, perfil_fixture)
+    res_80 = uc_80.processar(vaga_80, perfil_fixture)
     assert res_80.status == StatusVaga.CANDIDATADO_AUTO
     assert res_80.auto_applied is True
-    email_mock.enviar_candidatura.assert_called_once()
+    assert res_80.vaga_id is not None
+    # Reserva a vaga ANTES do SMTP e atualiza para CANDIDATADO_AUTO apos sucesso sem duplicar
+    assert len(repo.vagas) == 2
+    assert repo.vagas[res_80.vaga_id].status == StatusVaga.CANDIDATADO_AUTO
+    assert email_mock.enviar_candidatura.call_count == 1
     perfil_enviado = email_mock.enviar_candidatura.call_args.args[2]
     assert perfil_enviado.nome == "Felipe Teste"
     assert telegram_mock.enviar_documento.call_count == 3
@@ -125,7 +146,7 @@ def test_relatorio_semanal_envia_telegram_sem_gmail() -> None:
 
 def test_telegram_bloqueia_foto_de_chat_nao_autorizado(perfil_fixture: PerfilCandidato) -> None:
     telegram_mock = MagicMock()
-    ocr_mock = MagicMock()
+    ocr_mock = MagicMock(spec=ExtratorImagemOCRService)
     controlador = _criar_controlador(perfil_fixture, telegram_mock, ocr_mock)
 
     update_invasor = {
@@ -142,7 +163,7 @@ def test_telegram_bloqueia_foto_de_chat_nao_autorizado(perfil_fixture: PerfilCan
 
 def test_telegram_comandos_status_relatorio_e_chat(perfil_fixture: PerfilCandidato) -> None:
     telegram_mock = MagicMock()
-    ocr_mock = MagicMock()
+    ocr_mock = MagicMock(spec=ExtratorImagemOCRService)
     controlador = _criar_controlador(perfil_fixture, telegram_mock, ocr_mock)
 
     for cmd in ("/ajuda", "/status", "/relatorio", "Ola, como estao minhas vagas?"):
@@ -155,7 +176,7 @@ def test_telegram_comandos_status_relatorio_e_chat(perfil_fixture: PerfilCandida
 def _criar_controlador(
     perfil: PerfilCandidato,
     telegram_mock: MagicMock,
-    ocr_mock: ExtratorImagemOCRService | MagicMock,
+    ocr_mock: ExtratorImagemOCRService,
 ) -> ControladorComandosTelegram:
     repo = InMemoryRepositorioVagas()
     cota = GerenciadorCotaSerpApi([], InMemoryRepositorioCotaSerpApi())
@@ -179,6 +200,7 @@ def _criar_controlador(
         chat_id_padrao="999",
         delay_entre_vagas=0,
     )
+    historico = EnviarHistoricoUseCase(repositorio=repo, adaptador=adaptador, telegram=telegram_mock)
     return ControladorComandosTelegram(
         chat_id_autorizado="999",
         telegram=telegram_mock,
@@ -186,9 +208,9 @@ def _criar_controlador(
         repositorio=repo,
         gerenciador_cota=cota,
         extrator_url=extrator_url,
-        extrator_ocr=ocr_mock,  # type: ignore[arg-type]
-        adaptador=adaptador,
+        extrator_ocr=ocr_mock,
         processar_vaga=processar_vaga,
         executar_varredura=varredura,
+        enviar_historico=historico,
         assistente_chat=AssistenteChatIA([provedor], repo, cota),
     )

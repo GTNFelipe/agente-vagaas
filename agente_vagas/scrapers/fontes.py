@@ -12,7 +12,8 @@ from bs4 import BeautifulSoup
 from serpapi import GoogleSearch
 
 from agente_vagas.core.constantes import REPOSITORIOS_GITHUB_ALVO, TIMEOUT_HTTP_PADRAO, URLS_RSS_PADRAO
-from agente_vagas.core.http_client import criar_sessao_http
+from agente_vagas.core.http_client import criar_sessao_http, obter_url_segura
+from agente_vagas.core.seguranca import ErroUrlInsegura
 from agente_vagas.dominio.modelos import VagaColetada
 
 logger = logging.getLogger(__name__)
@@ -91,7 +92,7 @@ def buscar_rss_feed(
     vagas: list[VagaColetada] = []
     for url in urls:
         try:
-            resp = http.get(url, timeout=TIMEOUT_HTTP_PADRAO)
+            resp = obter_url_segura(http, url, timeout=TIMEOUT_HTTP_PADRAO)
             if resp.status_code != 200:
                 logger.warning("RSS '%s' retornou HTTP %s.", url, resp.status_code)
                 continue
@@ -109,7 +110,7 @@ def buscar_rss_feed(
                         fonte="RSS Feed",
                     )
                 )
-        except (requests.RequestException, ET.ParseError) as exc:
+        except (ErroUrlInsegura, requests.RequestException, ET.ParseError) as exc:
             logger.warning("Erro ao ler RSS '%s': %s", url, exc)
     return vagas
 

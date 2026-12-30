@@ -52,8 +52,9 @@ def validar_url_publica(url: str) -> str:
             raise ErroUrlInsegura(f"Endereco IP nao publico bloqueado: {hostname}.")
         return url_limpa
 
+    porta_padrao = 443 if partes.scheme.lower() == "https" else 80
     try:
-        resultados = socket.getaddrinfo(hostname, partes.port or 443, type=socket.SOCK_STREAM)
+        resultados = socket.getaddrinfo(hostname, partes.port or porta_padrao, type=socket.SOCK_STREAM)
     except socket.gaierror as exc:
         raise ErroUrlInsegura(f"Nao foi possivel resolver o host '{hostname}'.") from exc
 
