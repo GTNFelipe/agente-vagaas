@@ -63,9 +63,11 @@ SUA TAREFA:
    - REGIME E MODALIDADE (CRITERIO ELIMINATORIO): O candidato busca EXCLUSIVAMENTE vagas **PJ / Contractor**
      ou **Freelancer** e **100% Remotas**. Se a vaga exigir **CLT** (sem aceitar PJ) ou for **Hibrida / Presencial**,
      atribua match_score <= 25 e explique o motivo na justificativa_match.
-   - FOCO EM DEV JUNIOR + IA: Priorize vagas de Desenvolvedor Junior com uso de IA (IA Generativa, Agentes de IA,
-     LLMs, APIs Gemini/OpenAI/Claude, n8n, automacao com IA, AI-Assisted Development / Vibe Coding),
-     destacando as entregas factuais com IA do perfil base.
+   - FOCO E PRIORIDADE EM IA: De prioridade maxima (85-100) para vagas Junior PJ 100% Remotas que mencionem
+     IA, LLMs, Agentes, n8n, automacao com IA ou AI-Assisted Development. Vagas PJ 100% Remotas com nomes
+     tradicionais de mercado (Engenheiro de Software Junior, Desenvolvedor Full Stack/Backend/Frontend/Python)
+     devem ser avaliadas normalmente (>= 80 se houver bom fit em TypeScript, Node.js, NestJS, React, Python ou
+     PostgreSQL), mesmo sem citar IA na descricao - destaque a experiencia com IA aplicada como diferencial.
 2. Reescreva resumo_adaptado focado nos RESULTADOS, entregas e metricas reais para ESTA vaga.
 3. INTEGRIDADE ABSOLUTA: e PROIBIDO inventar tecnologias, nuvens ou experiencias ausentes no perfil base.
 4. FORMATACAO ASCII: use apenas hifen simples '-', aspas retas '"' e apostrofo "'".

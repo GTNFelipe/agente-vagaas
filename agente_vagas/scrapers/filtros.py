@@ -70,7 +70,7 @@ TITULOS_DEV_ANALISTA: tuple[re.Pattern[str], ...] = tuple(
 STACKS_INCOMPATIVEIS: tuple[re.Pattern[str], ...] = tuple(
     re.compile(p, re.IGNORECASE)
     for p in (
-        r"(?<!\w)c\+\+(?!\w)", r"(?<!\w)c#(?!\w)", r"(?<!\w)\.net\b", r"\bdotnet\b", r"\bphp\b", r"\bruby\b",
+        r"(?<!\w)c\+\+(?!\w)", r"(?<!\w)c#(?!\w)", r"(?<!\w)(?:asp)?\.net\b", r"\bdotnet\b", r"\bphp\b", r"\bruby\b",
         r"\bgolang\b", r"\bgo\b", r"\bflutter\b", r"\bkotlin\b", r"\bswift\b",
         r"\bios\b", r"\bandroid\b", r"\bmobile\b",
     )
@@ -83,8 +83,8 @@ PADRAO_PRESENCIAL = re.compile(
 )
 PADRAO_EXCECAO_NAO_PRESENCIAL = re.compile(
     r"\b(n[aã]o\s+[eé]\s+(?:modelo\s+|vaga\s+)?(?:presencia(?:l|is)|h[ií]brid[oa]s?)|"
-    r"sem\s+(?:modelo\s+)?(?:presencia(?:l|is)|h[ií]brid[oa]s?)|"
-    r"(?:encontros?|eventos?|confraterniza[cç][oõ]es?)\s+presenciais\s+(?:anuais?|semestrais?|opcionais?))\b",
+    r"sem\s+(?:modelo\s+|dias?\s+)?(?:presencia(?:l|is)|h[ií]brid[oa]s?)|"
+    r"(?:encontros?|eventos?|confraterniza[cç][oõ]es?)\s+presencia(?:l|is)\s+(?:anuais?|anual|semestrais?|opciona(?:l|is)))\b",
     re.IGNORECASE,
 )
 PADRAO_REMOTO = re.compile(
@@ -96,7 +96,7 @@ PADRAO_PJ = re.compile(
     re.IGNORECASE,
 )
 PADRAO_PJ_NEGADO = re.compile(
-    r"\b(n[aã]o\s+(?:aceitamos|contratamos|[eé])\s+pj|sem\s+pj|"
+    r"\b(n[aã]o\s+(?:aceitamos|contratamos|trabalhamos|[eé])\s+(?:como\s+|com\s+|regime\s+)?pj|sem\s+pj|"
     r"(?:apenas|somente|exclusiv(?:o|amente))\s+clt|exceto\s+pj)\b",
     re.IGNORECASE,
 )
@@ -170,27 +170,25 @@ def eh_candidatura_gratuita(vaga: VagaColetada) -> bool:
     return True
 
 
-def _detectar_stacks_alvo(texto: str) -> dict[str, bool]:
-    return {
-        "n8n": bool(re.search(r"\bn8n\b", texto, re.IGNORECASE)),
-        "automacao": bool(re.search(r"\b(n8n|automa[cç][aã]o)\b", texto, re.IGNORECASE)),
-        "cobol": bool(re.search(r"\b(cobol|mainframe)\b", texto, re.IGNORECASE)),
-        "java": bool(re.search(r"\bjava(?!\s*script)\b", texto, re.IGNORECASE)),
-        "python": bool(re.search(r"\bpython\b", texto, re.IGNORECASE)),
-        "low_code": bool(re.search(r"\b(no\s*-?\s*code|low\s*-?\s*code|vibe\s*cod(e|ing))\b", texto, re.IGNORECASE)),
-        "web": bool(
-            re.search(
-                r"\b(full\s*stack|fullstack|backend|back\s*-?\s*end|frontend|front\s*-?\s*end|react)\b",
-                texto,
-                re.IGNORECASE,
-            )
-        ),
-        "analista": bool(re.search(r"\banalista\s+de\s+sistemas\b", texto, re.IGNORECASE)),
-    }
+PADRAO_EXCECAO_STACK_ALVO = re.compile(
+    r"\b(n8n|cobol|mainframe|no\s*-?\s*code|low\s*-?\s*code|vibe\s*cod(e|ing))\b",
+    re.IGNORECASE,
+)
+PADRAO_STACK_COMPATIVEL = re.compile(
+    r"\b(typescript|javascript|node\.?js|nestjs|react|python|java(?!\s*script)|sql|postgresql|postgres|"
+    r"full\s*stack|fullstack|backend|back\s*-?\s*end|frontend|front\s*-?\s*end|"
+    r"software\s+engineer|engenheiro[a]?\s+de\s+software|n8n|no\s*-?\s*code|low\s*-?\s*code|vibe\s*cod(e|ing))\b",
+    re.IGNORECASE,
+)
+
+
+def vaga_menciona_ia(vaga: VagaColetada) -> bool:
+    """Indica se titulo ou descricao mencionam uso pratico de IA (usado para priorizacao)."""
+    return bool(PADRAO_USO_IA.search(f"{vaga.titulo} {vaga.descricao}"))
 
 
 def eh_cargo_e_nivel_permitido(vaga: VagaColetada) -> bool:
-    """Filtra vagas de Dev Junior (ou Jr/Pleno ou sem senioridade no titulo) com uso real de IA."""
+    """Filtra vagas de Dev/Engenheiro de Software Junior (ou Jr/Pleno) compativeis com a stack."""
     titulo = vaga.titulo
     texto = f"{titulo} {vaga.descricao}"
 
@@ -206,11 +204,10 @@ def eh_cargo_e_nivel_permitido(vaga: VagaColetada) -> bool:
     if eh_pleno and not eh_junior:
         return False
 
-    if not PADRAO_USO_IA.search(texto):
+    if not (PADRAO_STACK_COMPATIVEL.search(texto) or PADRAO_USO_IA.search(texto)):
         return False
 
-    stacks = _detectar_stacks_alvo(texto)
-    excecao_stack = stacks["n8n"] or stacks["cobol"] or stacks["low_code"]
+    excecao_stack = bool(PADRAO_EXCECAO_STACK_ALVO.search(texto))
     return not (any(p.search(titulo) for p in STACKS_INCOMPATIVEIS) and not excecao_stack)
 
 

@@ -9,7 +9,7 @@ from agente_vagas.core.constantes import REPOSITORIOS_GITHUB_ALVO
 from agente_vagas.core.datas import hoje_brasilia
 from agente_vagas.dominio.modelos import PerfilCandidato, VagaColetada
 from agente_vagas.scrapers.cota_serpapi import GerenciadorCotaSerpApi
-from agente_vagas.scrapers.filtros import vaga_passa_filtros
+from agente_vagas.scrapers.filtros import vaga_menciona_ia, vaga_passa_filtros
 from agente_vagas.scrapers.fontes import (
     buscar_github_issues,
     buscar_google_jobs,
@@ -20,13 +20,16 @@ from agente_vagas.scrapers.fontes import (
 
 logger = logging.getLogger(__name__)
 
-SUFIXO_BUSCA_PADRAO = "PJ Remoto"
+SUFIXO_BUSCA_GOOGLE = "PJ Remoto"
+SUFIXO_BUSCA_LINKEDIN = "Remoto"
+QUERY_EXTRA_IA_LINKEDIN = "Desenvolvedor Junior IA PJ Remoto"
 
 QUERIES_FALLBACK: tuple[str, ...] = (
-    "Desenvolvedor Full Stack Junior IA",
-    "Desenvolvedor Backend Junior IA Python Node",
-    "Desenvolvedor Agentes de IA n8n Junior",
-    "Desenvolvedor Vibe Coding AI Assisted Junior",
+    "Desenvolvedor Full Stack Junior",
+    "Desenvolvedor Backend Junior",
+    "Engenheiro de Software Junior",
+    "Desenvolvedor Python Junior",
+    "AI Engineer Junior",
 )
 
 
@@ -66,7 +69,7 @@ class OrquestradorScraping:
         permitido, buscas_hoje, limite_diario = self._gerenciador_cota.pode_executar_busca_hoje()
         if permitido:
             dia_ano = hoje_brasilia().timetuple().tm_yday
-            query_google = f"{queries[dia_ano % len(queries)]} {SUFIXO_BUSCA_PADRAO}"
+            query_google = f"{queries[dia_ano % len(queries)]} {SUFIXO_BUSCA_GOOGLE}"
             logger.info("SerpAPI autorizada (%d/%d hoje). Query: '%s'.", buscas_hoje + 1, limite_diario, query_google)
             vagas_google = buscar_google_jobs(query_google, self._chaves_serpapi)
             if vagas_google:
@@ -76,12 +79,14 @@ class OrquestradorScraping:
             logger.info("SerpAPI pulada (uso hoje: %d/%d).", buscas_hoje, limite_diario)
 
         for query in queries:
-            coletadas.extend(buscar_linkedin_publico(keywords=f"{query} {SUFIXO_BUSCA_PADRAO}"))
+            coletadas.extend(buscar_linkedin_publico(keywords=f"{query} {SUFIXO_BUSCA_LINKEDIN}"))
+        coletadas.extend(buscar_linkedin_publico(keywords=QUERY_EXTRA_IA_LINKEDIN))
 
         coletadas.extend(buscar_programathor())
         coletadas.extend(buscar_github_issues(REPOSITORIOS_GITHUB_ALVO, github_token=self._github_token))
         coletadas.extend(buscar_rss_feed())
 
         filtradas = [vaga for vaga in coletadas if vaga_passa_filtros(vaga)]
+        filtradas.sort(key=vaga_menciona_ia, reverse=True)
         logger.info("Scraping finalizado: %d coletada(s), %d elegivel(is).", len(coletadas), len(filtradas))
         return filtradas
