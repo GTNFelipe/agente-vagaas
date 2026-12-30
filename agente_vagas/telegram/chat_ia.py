@@ -75,14 +75,15 @@ class AssistenteChatIA:
         )
         queries = ", ".join(gerar_queries_do_perfil(perfil))
         cargos_str = ", ".join(perfil.cargos_alvo) or "Desenvolvedor"
-        modalidades_str = ", ".join(perfil.modalidades_aceitas) or "Remoto"
+        modalidades_str = ", ".join(perfil.modalidades_aceitas) or "100% Remoto"
+        regimes_str = ", ".join(perfil.regimes_aceitos) or "PJ"
 
         return (
             "Voce e o Agente de Vagas, assistente pessoal do candidato.\n"
             "REGRA DE FORMATACAO: O Telegram usa HTML, nao Markdown. NUNCA use ** ou _ para formatacao.\n"
             "Use <b>texto</b>, <i>texto</i> e <code>texto</code>.\n\n"
             f"Perfil: {perfil.nome} | Cargo atual: {perfil.cargo_atual} | "
-            f"Cargos alvo: {cargos_str} | Modalidades: {modalidades_str}.\n"
+            f"Cargos alvo: {cargos_str} | Modalidades: {modalidades_str} | Regimes: {regimes_str}.\n"
             f"Queries reais de busca derivadas do perfil: {queries}.\n\n"
             f"Resumo de hoje:\n{resumo_hoje}\n\n"
             f"Vagas analisadas hoje:\n{linhas_hoje}\n\n"

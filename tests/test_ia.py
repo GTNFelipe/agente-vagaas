@@ -62,9 +62,13 @@ def test_validar_habilidades_bloqueia_alucinacoes(perfil_fixture: PerfilCandidat
     assert validadas == ["React", "TypeScript"]
 
 
-def test_construir_prompt_limita_descricao(perfil_fixture: PerfilCandidato) -> None:
+def test_construir_prompt_limita_descricao_e_prioriza_pj_remoto_ia(perfil_fixture: PerfilCandidato) -> None:
     prompt = construir_prompt_adaptacao("X" * 5000, perfil_fixture)
     assert "resumida para adequacao" in prompt
+    assert '"regimes_aceitos"' in prompt
+    assert '"modalidades_aceitas"' in prompt
+    assert "match_score <= 25" in prompt
+    assert "EXCLUSIVAMENTE vagas **PJ" in prompt
 
 
 def test_adaptador_fail_fast_sem_provedores(perfil_fixture: PerfilCandidato) -> None:

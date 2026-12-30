@@ -14,8 +14,9 @@ from agente_vagas.scrapers.extrator_url import ExtratorUrlService
 from agente_vagas.scrapers.filtros import (
     eh_candidatura_gratuita,
     eh_cargo_e_nivel_permitido,
+    eh_regime_pj_compativel,
+    eh_vaga_100_remota,
     eh_vaga_publico_geral,
-    eh_vaga_remota_ou_rj,
     vaga_passa_filtros,
 )
 from agente_vagas.scrapers.fontes import buscar_github_issues, buscar_rss_feed
@@ -23,19 +24,81 @@ from agente_vagas.scrapers.orquestrador import OrquestradorScraping, gerar_queri
 from tests.conftest import InMemoryRepositorioCotaSerpApi
 
 
-def test_filtros_de_negocio_e_correcao_pcd() -> None:
+def test_filtros_de_negocio_pj_remoto_ia_e_pcd() -> None:
     vaga_ok = VagaColetada(
         titulo="Desenvolvedor Full Stack Junior",
         empresa="Empresa Legal",
         link="https://gupy.io/vaga/1",
-        descricao="100% remoto. Valorizamos diversidade e inclusao de pessoas com deficiencia.",
+        descricao=(
+            "Contrato PJ, 100% remoto. Atuacao com IA Generativa e agentes de IA. "
+            "Valorizamos diversidade e inclusao de pessoas com deficiencia."
+        ),
     )
     assert eh_candidatura_gratuita(vaga_ok) is True
     assert eh_cargo_e_nivel_permitido(vaga_ok) is True
-    assert eh_vaga_remota_ou_rj(vaga_ok) is True
+    assert eh_regime_pj_compativel(vaga_ok) is True
+    assert eh_vaga_100_remota(vaga_ok) is True
     # Cláusula genérica de diversidade NÃO deve descartar a vaga
     assert eh_vaga_publico_geral(vaga_ok) is True
     assert vaga_passa_filtros(vaga_ok) is True
+
+    # Regime PJ vs CLT
+    vaga_clt_ou_pj = vaga_ok.model_copy(update={"descricao": "Remoto, CLT ou PJ. Uso de LLM e OpenAI API."})
+    assert eh_regime_pj_compativel(vaga_clt_ou_pj) is True
+    vaga_sem_regime = vaga_ok.model_copy(update={"descricao": "100% remoto. Trabalho com Gemini e n8n."})
+    assert eh_regime_pj_compativel(vaga_sem_regime) is True
+    vaga_clt_only = vaga_ok.model_copy(update={"descricao": "Regime CLT, 100% remoto. Uso de IA Generativa."})
+    assert eh_regime_pj_compativel(vaga_clt_only) is False
+    vaga_carteira = vaga_ok.model_copy(update={"descricao": "Carteira assinada, 100% remoto. Uso de IA."})
+    assert eh_regime_pj_compativel(vaga_carteira) is False
+    vaga_clt_negando_pj = vaga_ok.model_copy(
+        update={"descricao": "Regime CLT. Nao aceitamos PJ. 100% remoto com IA Generativa."}
+    )
+    assert eh_regime_pj_compativel(vaga_clt_negando_pj) is False
+    vaga_clt_b2b_cnpj = vaga_ok.model_copy(
+        update={"descricao": "CLT para plataforma B2B com emissao de nota fiscal e consulta de CNPJ. IA."}
+    )
+    assert eh_regime_pj_compativel(vaga_clt_b2b_cnpj) is False
+
+    # Modalidade 100% remota (bloqueia híbrido e presencial mesmo no RJ, trata plural e negação)
+    vaga_hibrido_rj = vaga_ok.model_copy(update={"descricao": "PJ, modelo hibrido no Rio de Janeiro, RJ. IA."})
+    assert eh_vaga_100_remota(vaga_hibrido_rj) is False
+    vaga_presencial_rj = vaga_ok.model_copy(update={"descricao": "PJ, presencial no Centro - RJ. IA."})
+    assert eh_vaga_100_remota(vaga_presencial_rj) is False
+    vaga_dias_presenciais = vaga_ok.model_copy(
+        update={"descricao": "PJ, remoto com 2 dias presenciais na semana. IA."}
+    )
+    assert eh_vaga_100_remota(vaga_dias_presenciais) is False
+    vaga_in_office = vaga_ok.model_copy(update={"descricao": "Remote with in-office days. AI."})
+    assert eh_vaga_100_remota(vaga_in_office) is False
+    vaga_remoto_nao_hibrido = vaga_ok.model_copy(
+        update={"descricao": "PJ, 100% remoto, nao e hibrido, encontros presenciais anuais opcionais. IA."}
+    )
+    assert eh_vaga_100_remota(vaga_remoto_nao_hibrido) is True
+    vaga_sp = vaga_ok.model_copy(update={"descricao": "Hibrido em Sao Paulo, SP."})
+    assert eh_vaga_100_remota(vaga_sp) is False
+
+    # Cargo, nível e obrigatoriedade de IA
+    vaga_jr_pleno = vaga_ok.model_copy(update={"titulo": "Desenvolvedor Backend Jr/Pleno IA"})
+    assert eh_cargo_e_nivel_permitido(vaga_jr_pleno) is True
+    vaga_pl_sql = vaga_ok.model_copy(update={"titulo": "Desenvolvedor PL/SQL Junior IA"})
+    assert eh_cargo_e_nivel_permitido(vaga_pl_sql) is True
+    vaga_pleno_puro = vaga_ok.model_copy(update={"titulo": "Desenvolvedor Full Stack Pleno IA"})
+    assert eh_cargo_e_nivel_permitido(vaga_pleno_puro) is False
+    vaga_senior = vaga_ok.model_copy(update={"titulo": "Desenvolvedor Full Stack Senior IA"})
+    assert eh_cargo_e_nivel_permitido(vaga_senior) is False
+    vaga_nao_dev = vaga_ok.model_copy(update={"titulo": "Assistente de Marketing IA Junior"})
+    assert eh_cargo_e_nivel_permitido(vaga_nao_dev) is False
+    vaga_sem_ia = vaga_ok.model_copy(update={"descricao": "Contrato PJ, 100% remoto. React e Node.js."})
+    assert eh_cargo_e_nivel_permitido(vaga_sem_ia) is False
+    vaga_falso_positivo_ia = vaga_ok.model_copy(
+        update={"descricao": "Trabalhe ai! Cursor de paginacao SQL, automacao de testes QA e prompt de comando."}
+    )
+    assert eh_cargo_e_nivel_permitido(vaga_falso_positivo_ia) is False
+    vaga_dotnet_automacao = vaga_ok.model_copy(
+        update={"titulo": "Desenvolvedor C# .NET Junior", "descricao": "PJ, remoto, automacao de processos com IA."}
+    )
+    assert eh_cargo_e_nivel_permitido(vaga_dotnet_automacao) is False
 
     vaga_exclusiva_pcd = vaga_ok.model_copy(
         update={"descricao": "Vaga exclusiva para pessoas com deficiencia. Remoto."}
@@ -44,12 +107,6 @@ def test_filtros_de_negocio_e_correcao_pcd() -> None:
 
     vaga_bebee = vaga_ok.model_copy(update={"link": "https://bebee.com/job/1"})
     assert eh_candidatura_gratuita(vaga_bebee) is False
-
-    vaga_sp = vaga_ok.model_copy(update={"descricao": "Hibrido em Sao Paulo, SP."})
-    assert eh_vaga_remota_ou_rj(vaga_sp) is False
-
-    vaga_senior = vaga_ok.model_copy(update={"titulo": "Desenvolvedor Full Stack Senior"})
-    assert eh_cargo_e_nivel_permitido(vaga_senior) is False
 
 
 def test_cota_serpapi_consolida_multiplas_chaves() -> None:
@@ -197,7 +254,8 @@ def test_gerar_queries_do_perfil_e_orquestrador(
     assert "Desenvolvedor Full Stack Junior" in queries
     assert "Desenvolvedor Backend Junior" in queries
 
-    monkeypatch.setattr("agente_vagas.scrapers.orquestrador.buscar_linkedin_publico", lambda **_kw: [])
+    linkedin_mock = MagicMock(return_value=[])
+    monkeypatch.setattr("agente_vagas.scrapers.orquestrador.buscar_linkedin_publico", linkedin_mock)
     monkeypatch.setattr("agente_vagas.scrapers.orquestrador.buscar_programathor", lambda: [])
     monkeypatch.setattr("agente_vagas.scrapers.orquestrador.buscar_github_issues", lambda *_a, **_kw: [])
     monkeypatch.setattr("agente_vagas.scrapers.orquestrador.buscar_rss_feed", lambda: [])
@@ -206,6 +264,25 @@ def test_gerar_queries_do_perfil_e_orquestrador(
     cota = GerenciadorCotaSerpApi([], repo_cota)
     orq = OrquestradorScraping([], cota)
     assert orq.coletar_todas_fontes(perfil_fixture) == []
+    assert all(call.kwargs["keywords"].endswith("PJ Remoto") for call in linkedin_mock.call_args_list)
+
+    # Cobre branch autorizado da SerpAPI (query_google) e incremento de cota
+    vaga_google = VagaColetada(
+        titulo="Desenvolvedor Full Stack Junior IA",
+        empresa="AI Corp",
+        link="https://gupy.io/ai/1",
+        descricao="PJ, 100% remoto, uso de IA Generativa e React.",
+        fonte="Google Jobs",
+    )
+    google_mock = MagicMock(return_value=[vaga_google])
+    cota_mock = MagicMock()
+    cota_mock.pode_executar_busca_hoje.return_value = (True, 0, 2)
+    monkeypatch.setattr("agente_vagas.scrapers.orquestrador.buscar_google_jobs", google_mock)
+    orq_google = OrquestradorScraping(["k1"], cota_mock)
+    resultado = orq_google.coletar_todas_fontes(perfil_fixture)
+    assert len(resultado) == 1
+    assert google_mock.call_args.args[0].endswith("PJ Remoto")
+    cota_mock.registrar_busca_executada.assert_called_once()
 
 
 def test_extrair_email_profundo_respeita_contexto_rh(monkeypatch: pytest.MonkeyPatch) -> None:

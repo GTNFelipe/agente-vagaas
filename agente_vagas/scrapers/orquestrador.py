@@ -20,12 +20,13 @@ from agente_vagas.scrapers.fontes import (
 
 logger = logging.getLogger(__name__)
 
+SUFIXO_BUSCA_PADRAO = "PJ Remoto"
+
 QUERIES_FALLBACK: tuple[str, ...] = (
-    "Desenvolvedor Backend Junior",
-    "Desenvolvedor Fullstack Junior",
-    "Desenvolvedor COBOL Mainframe Junior",
-    "Analista de Sistemas Junior",
-    "Analista de Automacao n8n Junior",
+    "Desenvolvedor Full Stack Junior IA",
+    "Desenvolvedor Backend Junior IA Python Node",
+    "Desenvolvedor Agentes de IA n8n Junior",
+    "Desenvolvedor Vibe Coding AI Assisted Junior",
 )
 
 
@@ -65,7 +66,7 @@ class OrquestradorScraping:
         permitido, buscas_hoje, limite_diario = self._gerenciador_cota.pode_executar_busca_hoje()
         if permitido:
             dia_ano = hoje_brasilia().timetuple().tm_yday
-            query_google = f"{queries[dia_ano % len(queries)]} Remote"
+            query_google = f"{queries[dia_ano % len(queries)]} {SUFIXO_BUSCA_PADRAO}"
             logger.info("SerpAPI autorizada (%d/%d hoje). Query: '%s'.", buscas_hoje + 1, limite_diario, query_google)
             vagas_google = buscar_google_jobs(query_google, self._chaves_serpapi)
             if vagas_google:
@@ -75,7 +76,7 @@ class OrquestradorScraping:
             logger.info("SerpAPI pulada (uso hoje: %d/%d).", buscas_hoje, limite_diario)
 
         for query in queries:
-            coletadas.extend(buscar_linkedin_publico(keywords=query))
+            coletadas.extend(buscar_linkedin_publico(keywords=f"{query} {SUFIXO_BUSCA_PADRAO}"))
 
         coletadas.extend(buscar_programathor())
         coletadas.extend(buscar_github_issues(REPOSITORIOS_GITHUB_ALVO, github_token=self._github_token))

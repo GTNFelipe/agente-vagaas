@@ -14,8 +14,12 @@
     "Cargo Alvo 3"
   ],
   "modalidades_aceitas": [
-    "Remoto",
-    "Híbrido (Sua Cidade)"
+    "100% Remoto (Brasil)",
+    "100% Remoto (Internacional)"
+  ],
+  "regimes_aceitos": [
+    "PJ",
+    "Freelancer / Contractor"
   ],
   "resumo_profissional": "Resumo factual do seu perfil profissional, descrevendo suas principais experiências e competências...",
   "habilidades_tecnicas": {

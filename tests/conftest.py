@@ -242,7 +242,8 @@ def perfil_fixture() -> PerfilCandidato:
             "Desenvolvedor Full Stack Junior (React / Node.js / TypeScript)",
             "Desenvolvedor Backend Junior (NestJS / TypeScript)",
         ],
-        modalidades_aceitas=["Remoto", "Hibrido (RJ)"],
+        modalidades_aceitas=["100% Remoto"],
+        regimes_aceitos=["PJ"],
         resumo_profissional="Engenheiro de Software com foco em full-stack e backend.",
         habilidades_tecnicas={
             "linguagens": ["TypeScript", "Python", "SQL"],
@@ -276,7 +277,10 @@ def vaga_fixture() -> VagaColetada:
         titulo="Desenvolvedor Full Stack Junior",
         empresa="Startup Alpha",
         link="https://exemplo.com/vagas/123?utm_source=linkedin",
-        descricao="Vaga remota para trabalhar com React, TypeScript, NestJS e PostgreSQL. Envie CV para rh@alpha.com",
+        descricao=(
+            "Vaga PJ 100% remota para trabalhar com React, TypeScript, NestJS, PostgreSQL e IA Generativa. "
+            "Envie CV para rh@alpha.com"
+        ),
         fonte="LinkedIn Public",
         localizacao="Remoto",
     )

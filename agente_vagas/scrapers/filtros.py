@@ -59,36 +59,60 @@ TITULOS_DEV_ANALISTA: tuple[re.Pattern[str], ...] = tuple(
         r"\bdesenvolvedor[a]?\b", r"\bdeveloper\b", r"\bprogramador[a]?\b", r"\bprogrammer\b",
         r"\bsoftware\s+engineer\b", r"\bengenheiro[a]?\s+de\s+software\b",
         r"\banalista\b", r"\bautoma[cç][aã]o\b", r"\bn8n\b",
-        r"\bno\s*-?\s*code\b", r"\blow\s*-?\s*code\b", r"\bvibe\s*code\b",
+        r"\bno\s*-?\s*code\b", r"\blow\s*-?\s*code\b", r"\bvibe\s*cod(e|ing)\b",
         r"\bfull\s*stack\b", r"\bfullstack\b", r"\bbackend\b", r"\bback\s*-?\s*end\b",
         r"\bfrontend\b", r"\bfront\s*-?\s*end\b",
+        r"\bagentes?\s+de\s+ia\b", r"\bai\s+engineer\b", r"\bai\s+developer\b",
+        r"\bai\s+software\s+engineer\b", r"\bengenheiro[a]?\s+de\s+ia\b",
     )
 )
 
 STACKS_INCOMPATIVEIS: tuple[re.Pattern[str], ...] = tuple(
     re.compile(p, re.IGNORECASE)
     for p in (
-        r"\bc\+\+\b", r"\bc#\b", r"\b\.net\b", r"\bdotnet\b", r"\bphp\b", r"\bruby\b",
+        r"(?<!\w)c\+\+(?!\w)", r"(?<!\w)c#(?!\w)", r"(?<!\w)\.net\b", r"\bdotnet\b", r"\bphp\b", r"\bruby\b",
         r"\bgolang\b", r"\bgo\b", r"\bflutter\b", r"\bkotlin\b", r"\bswift\b",
         r"\bios\b", r"\bandroid\b", r"\bmobile\b",
     )
 )
 
-PADRAO_HIBRIDO = re.compile(r"\b(h[ií]brid[oa]|hybrid)\b", re.IGNORECASE)
-PADRAO_PRESENCIAL = re.compile(r"\b(presencial|on-site|onsite|no\s+escrit[oó]rio|in\s*office)\b", re.IGNORECASE)
+PADRAO_HIBRIDO = re.compile(r"\b(h[ií]brid[oa]s?|hybrid)\b", re.IGNORECASE)
+PADRAO_PRESENCIAL = re.compile(
+    r"\b(presencia(?:l|is)|on[\s-]?site|no\s+escrit[oó]rio|in[\s-]*office)\b",
+    re.IGNORECASE,
+)
+PADRAO_EXCECAO_NAO_PRESENCIAL = re.compile(
+    r"\b(n[aã]o\s+[eé]\s+(?:modelo\s+|vaga\s+)?(?:presencia(?:l|is)|h[ií]brid[oa]s?)|"
+    r"sem\s+(?:modelo\s+)?(?:presencia(?:l|is)|h[ií]brid[oa]s?)|"
+    r"(?:encontros?|eventos?|confraterniza[cç][oõ]es?)\s+presenciais\s+(?:anuais?|semestrais?|opcionais?))\b",
+    re.IGNORECASE,
+)
 PADRAO_REMOTO = re.compile(
-    r"\b(100%\s*remoto|remoto\s*brasil|totalmente\s*remoto|remota|remoto|remote|"
-    r"home\s*office|teletrabalho|work\s*from\s*home|anywhere)\b",
+    r"\b(remota|remoto|remote|home\s*office|teletrabalho|work\s*from\s*home|anywhere)\b",
     re.IGNORECASE,
 )
-PADRAO_RJ = re.compile(
-    r"\b(rio\s*de\s*janeiro|rj|barra\s*da\s*tijuca|centro\s*-\s*rj|botafogo|niter[oó]i|tijuca|duque\s*de\s*caxias)\b",
+PADRAO_PJ = re.compile(
+    r"\b(pj|pessoa\s+jur[ií]dica|contractor|freelancer?|mei|contrato\s+b2b|b2b\s+contractor)\b",
     re.IGNORECASE,
 )
-PADRAO_OUTRA_REGIAO = re.compile(
-    r"\b(s[aã]o\s*paulo|sp|barueri|alphaville|campinas|santo\s*andr[eé]|s[aã]o\s*bernardo|"
-    r"guarulhos|osasco|sorocaba|belo\s*horizonte|mg|curitiba|pr|porto\s*alegre|rs|"
-    r"florian[oó]polis|sc|blumenau|bras[íi]lia|df|salvador|ba|recife|pe|fortaleza|ce|goi[aâ]nia|go)\b",
+PADRAO_PJ_NEGADO = re.compile(
+    r"\b(n[aã]o\s+(?:aceitamos|contratamos|[eé])\s+pj|sem\s+pj|"
+    r"(?:apenas|somente|exclusiv(?:o|amente))\s+clt|exceto\s+pj)\b",
+    re.IGNORECASE,
+)
+PADRAO_CLT = re.compile(
+    r"\b(clt|carteira\s+assinada|celetista|fgts|13[ºo]?\s*sal[aá]rio)\b",
+    re.IGNORECASE,
+)
+PADRAO_JUNIOR = re.compile(r"\b(j[uú]nior|jr\.?|entry\s*-?\s*level)\b", re.IGNORECASE)
+PADRAO_PLENO = re.compile(r"\b(pleno|pl(?!\s*/\s*sql)\.?|mid\s*-?\s*level)\b", re.IGNORECASE)
+PADRAO_USO_IA = re.compile(
+    r"\b(ia|(?-i:AI)|intelig[eê]ncia\s+artificial|artificial\s+intelligence|llms?|"
+    r"openai|gemini|claude|anthropic|groq|ollama|chatgpt|gpt[-\s]?\d*|n8n|"
+    r"langchain|langgraph|crewai|dify|hugging\s*face|rag|mcp|deepseek|windsurf|"
+    r"cursor\s+(?:ai|ide)|copilot|antigravity|vibe\s*cod(e|ing)|"
+    r"prompt\s+engineering|engenharia\s+de\s+prompt|prompts?\s+(?:de\s+)?ia|"
+    r"automa[cç][aã]o\s+(?:com|de)\s+ia)\b",
     re.IGNORECASE,
 )
 
@@ -148,11 +172,12 @@ def eh_candidatura_gratuita(vaga: VagaColetada) -> bool:
 
 def _detectar_stacks_alvo(texto: str) -> dict[str, bool]:
     return {
+        "n8n": bool(re.search(r"\bn8n\b", texto, re.IGNORECASE)),
         "automacao": bool(re.search(r"\b(n8n|automa[cç][aã]o)\b", texto, re.IGNORECASE)),
         "cobol": bool(re.search(r"\b(cobol|mainframe)\b", texto, re.IGNORECASE)),
         "java": bool(re.search(r"\bjava(?!\s*script)\b", texto, re.IGNORECASE)),
         "python": bool(re.search(r"\bpython\b", texto, re.IGNORECASE)),
-        "low_code": bool(re.search(r"\b(no\s*-?\s*code|low\s*-?\s*code|vibe\s*code)\b", texto, re.IGNORECASE)),
+        "low_code": bool(re.search(r"\b(no\s*-?\s*code|low\s*-?\s*code|vibe\s*cod(e|ing))\b", texto, re.IGNORECASE)),
         "web": bool(
             re.search(
                 r"\b(full\s*stack|fullstack|backend|back\s*-?\s*end|frontend|front\s*-?\s*end|react)\b",
@@ -165,9 +190,9 @@ def _detectar_stacks_alvo(texto: str) -> dict[str, bool]:
 
 
 def eh_cargo_e_nivel_permitido(vaga: VagaColetada) -> bool:
-    """Filtra vagas por area, senioridade e aderencia tecnica basica."""
-    titulo = vaga.titulo.lower()
-    texto = f"{titulo} {vaga.descricao.lower()}"
+    """Filtra vagas de Dev Junior (ou Jr/Pleno ou sem senioridade no titulo) com uso real de IA."""
+    titulo = vaga.titulo
+    texto = f"{titulo} {vaga.descricao}"
 
     if any(p.search(titulo) for p in AREAS_EXCLUIDAS):
         return False
@@ -176,34 +201,36 @@ def eh_cargo_e_nivel_permitido(vaga: VagaColetada) -> bool:
     if not any(p.search(titulo) for p in TITULOS_DEV_ANALISTA):
         return False
 
+    eh_pleno = bool(PADRAO_PLENO.search(titulo))
+    eh_junior = bool(PADRAO_JUNIOR.search(titulo))
+    if eh_pleno and not eh_junior:
+        return False
+
+    if not PADRAO_USO_IA.search(texto):
+        return False
+
     stacks = _detectar_stacks_alvo(texto)
-    excecao_stack = stacks["automacao"] or stacks["cobol"] or stacks["low_code"]
-    if any(p.search(titulo) for p in STACKS_INCOMPATIVEIS) and not excecao_stack:
+    excecao_stack = stacks["n8n"] or stacks["cobol"] or stacks["low_code"]
+    return not (any(p.search(titulo) for p in STACKS_INCOMPATIVEIS) and not excecao_stack)
+
+
+def eh_regime_pj_compativel(vaga: VagaColetada) -> bool:
+    """Rejeita vagas exclusivamente CLT ou que vedam PJ; aceita PJ, 'CLT ou PJ' ou sem regime informado."""
+    texto = f"{vaga.titulo} {vaga.descricao}"
+    if PADRAO_PJ_NEGADO.search(texto):
         return False
-
-    if not any(stacks.values()):
-        return False
-
-    eh_pleno = bool(re.search(r"\b(pleno|pl\.?|mid\s*-?\s*level)\b", titulo, re.IGNORECASE))
-    return not (eh_pleno and not (stacks["automacao"] or stacks["low_code"] or stacks["cobol"]))
+    return not (PADRAO_CLT.search(texto) and not PADRAO_PJ.search(texto))
 
 
-def eh_vaga_remota_ou_rj(vaga: VagaColetada) -> bool:
-    """Permite vagas remotas sem restricao de visto ou presenciais/hibridas no RJ."""
-    texto = f"{vaga.titulo} {vaga.empresa} {vaga.localizacao} {vaga.descricao}".lower()
-    eh_hibrido = bool(PADRAO_HIBRIDO.search(texto))
-    eh_presencial = bool(PADRAO_PRESENCIAL.search(texto))
-    eh_remoto = bool(PADRAO_REMOTO.search(texto))
-    tem_rj = bool(PADRAO_RJ.search(texto))
-    tem_outra_regiao = bool(PADRAO_OUTRA_REGIAO.search(texto))
-
-    if (eh_hibrido or eh_presencial) and not tem_rj:
+def eh_vaga_100_remota(vaga: VagaColetada) -> bool:
+    """Permite exclusivamente vagas 100% remotas (bloqueia hibrido e presencial, inclusive RJ)."""
+    texto = f"{vaga.titulo} {vaga.empresa} {vaga.localizacao} {vaga.descricao}"
+    texto_sem_excecoes = PADRAO_EXCECAO_NAO_PRESENCIAL.sub(" ", texto)
+    if PADRAO_HIBRIDO.search(texto_sem_excecoes) or PADRAO_PRESENCIAL.search(texto_sem_excecoes):
         return False
     if any(p.search(texto) for p in BLOQUEIOS_IMIGRACAO):
         return False
-    if eh_remoto and not (eh_hibrido and tem_outra_regiao):
-        return True
-    return tem_rj and (eh_hibrido or eh_presencial)
+    return bool(PADRAO_REMOTO.search(texto))
 
 
 def eh_vaga_publico_geral(vaga: VagaColetada) -> bool:
@@ -217,7 +244,8 @@ def vaga_passa_filtros(vaga: VagaColetada) -> bool:
     """Aplica todos os filtros de negocio em sequencia."""
     return (
         eh_cargo_e_nivel_permitido(vaga)
+        and eh_regime_pj_compativel(vaga)
         and eh_vaga_publico_geral(vaga)
         and eh_candidatura_gratuita(vaga)
-        and eh_vaga_remota_ou_rj(vaga)
+        and eh_vaga_100_remota(vaga)
     )

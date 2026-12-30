@@ -81,6 +81,7 @@ class PerfilCandidato(BaseModel):
     contato: ContatoCandidato = Field(default_factory=ContatoCandidato)
     cargos_alvo: list[str] = Field(default_factory=list)
     modalidades_aceitas: list[str] = Field(default_factory=list)
+    regimes_aceitos: list[str] = Field(default_factory=list)
     resumo_profissional: str = ""
     habilidades_tecnicas: dict[str, list[str]] = Field(default_factory=dict)
     experiencias: list[ExperienciaProfissional] = Field(default_factory=list)
