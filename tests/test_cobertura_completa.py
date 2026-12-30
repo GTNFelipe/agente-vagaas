@@ -129,7 +129,7 @@ def test_fontes_google_programathor_e_linkedin(monkeypatch: pytest.MonkeyPatch) 
         "<span>EmpresaX</span></a></div>"
     )
     sessao.get.return_value = MagicMock(status_code=200, content=html_pt.encode("utf-8"))
-    vagas_pt = buscar_programathor(sessao=sessao)
+    vagas_pt = buscar_programathor(sessao=sessao, paginas=1)
     assert len(vagas_pt) == 1
     assert vagas_pt[0].localizacao == "100% Remoto (Brasil)"
     assert "Dev Backend" in vagas_pt[0].descricao
@@ -145,14 +145,14 @@ def test_fontes_google_programathor_e_linkedin(monkeypatch: pytest.MonkeyPatch) 
         MagicMock(status_code=200, text=html_li_busca),
         MagicMock(status_code=200, text=html_li_det),
     ]
-    vagas_li = buscar_linkedin_publico("python", sessao=sessao)
+    vagas_li = buscar_linkedin_publico("python", delay_detalhe=0, sessao=sessao)
     assert len(vagas_li) == 1
     assert vagas_li[0].descricao == "Descricao detalhada"
     url_busca = sessao.get.call_args_list[1].args[0]
     assert "geoId=106057199" in url_busca
     assert "f_WT=2" in url_busca
 
-    # Quando cidade nao contem 'Remoto', filtro f_WT=2 prefixa '100% Remoto (...)'
+    # Quando cidade nao contem 'Remoto' e detalhe retorna 429, NAO deve carimbar '100% Remoto'
     html_li_sp = (
         '<ul><li><h3 class="base-search-card__title">Dev Python</h3>'
         '<h4 class="base-search-card__subtitle">LiCorp</h4>'
@@ -163,8 +163,13 @@ def test_fontes_google_programathor_e_linkedin(monkeypatch: pytest.MonkeyPatch) 
         MagicMock(status_code=200, text=html_li_sp),
         MagicMock(status_code=429, text=""),
     ]
-    vagas_li_sp = buscar_linkedin_publico("python", sessao=sessao)
-    assert vagas_li_sp[0].localizacao == "100% Remoto (São Paulo, SP)"
+    vagas_li_sp = buscar_linkedin_publico("python", delay_detalhe=0, sessao=sessao)
+    assert vagas_li_sp[0].localizacao == "São Paulo, SP"
+
+    # Para localizacao fora do Brasil, nao deve enviar geoId brasileiro
+    sessao.get.side_effect = [MagicMock(status_code=200, text="<ul></ul>")]
+    buscar_linkedin_publico("python", localizacao="United States", delay_detalhe=0, sessao=sessao)
+    assert "geoId=" not in sessao.get.call_args_list[-1].args[0]
 
 
 def test_extrator_url_linkedin_html_generico_e_status(monkeypatch: pytest.MonkeyPatch) -> None:

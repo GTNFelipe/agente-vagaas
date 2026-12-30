@@ -41,13 +41,14 @@ AREAS_EXCLUIDAS: tuple[re.Pattern[str], ...] = tuple(
         r"\bscrum\s*master\b", r"\bagile\s*coach\b", r"\bproduct\s*owner\b", r"\bproduct\s*manager\b",
         r"\bdesigner\b", r"\bux\b", r"\bui\b",
         r"\best[aá]gio\b", r"\bestagi[aá]rio\b", r"\bintern\b", r"\binternship\b", r"\btrainee\b",
+        r"\bbanco\s+de\s+talentos\b", r"\btalent\s+pool\b",
     )
 )
 
 SENIORIDADES_ALTAS: tuple[re.Pattern[str], ...] = tuple(
     re.compile(p, re.IGNORECASE)
     for p in (
-        r"\bs[eê]nior\b", r"\bsr\.?\b", r"\bsnr\b",
+        r"\bs[eê]nior\b", r"\bsr\.?\b", r"\bsnr\b", r"\bstaff\b", r"\bprincipal\b", r"\bdistinguished\b",
         r"\blead\b", r"\bl[ií]der\b", r"\bcoordenador\b", r"\bgerente\b", r"\bmanager\b",
         r"\bhead\b", r"\bdiretor\b", r"\barquitet[oa]\b", r"\barchitect\b", r"\bespecialista\b", r"\bspecialist\b",
     )
@@ -105,7 +106,23 @@ PADRAO_CLT = re.compile(
     re.IGNORECASE,
 )
 PADRAO_JUNIOR = re.compile(r"\b(j[uú]nior|jr\.?|entry\s*-?\s*level)\b", re.IGNORECASE)
-PADRAO_PLENO = re.compile(r"\b(pleno|pl(?!\s*/\s*sql)\.?|mid\s*-?\s*level)\b", re.IGNORECASE)
+PADRAO_PLENO = re.compile(r"\b(pleno|pl(?!\s*/\s*sql)\.?|mid\s*-?\s*level|intermediate)\b", re.IGNORECASE)
+PADRAO_INGLES_FLUENTE = re.compile(
+    r"\b(ingl[eê]s\s*[:\-]?\s*(?:fluente|avan[cç]ado)|fluent\s+(?:in\s+)?english|"
+    r"advanced\s+english|english\s+fluency|c1\s*/\s*c2|(?:ingl[eê]s|english).{0,15}\b(?:c1|c2))\b",
+    re.IGNORECASE,
+)
+PADRAO_MARCADOR_PT = re.compile(
+    r"\b(vaga|desenvolvedor|desenvolvedora|engenheiro|engenheira|empresa|requisitos|experi[eê]ncia|"
+    r"atuar|trabalhar|contrata[cç][aã]o|remoto|benef[ií]cios|diferencial|conhecimento|habilidades|"
+    r"sobre|responsabilidades|atividades|gradua[cç][aã]o|voc[eê]|nosso|nossa|equipe)\b",
+    re.IGNORECASE,
+)
+PADRAO_MARCADOR_EN = re.compile(
+    r"\b(we['’]re\s+looking|responsibilities|requirements|qualifications|experience\s+with|"
+    r"about\s+the\s+role|what\s+you['’]ll|you\s+will|our\s+team|join\s+us|benefits|headquarters)\b",
+    re.IGNORECASE,
+)
 PADRAO_USO_IA = re.compile(
     r"\b(ia|(?-i:AI)|intelig[eê]ncia\s+artificial|artificial\s+intelligence|llms?|"
     r"openai|gemini|claude|anthropic|groq|ollama|chatgpt|gpt[-\s]?\d*|n8n|"
@@ -237,10 +254,23 @@ def eh_vaga_publico_geral(vaga: VagaColetada) -> bool:
     return not any(p.search(vaga.descricao) for p in PADROES_EXCLUSIVOS_DESCRICAO)
 
 
+def eh_vaga_em_portugues(vaga: VagaColetada) -> bool:
+    """Rejeita vagas redigidas em ingles ou que exijam ingles fluente/avancado."""
+    texto = f"{vaga.titulo} {vaga.descricao}"
+    if PADRAO_INGLES_FLUENTE.search(texto):
+        return False
+    pt_hits = len(PADRAO_MARCADOR_PT.findall(texto))
+    en_hits = len(PADRAO_MARCADOR_EN.findall(texto))
+    if en_hits >= 2 and pt_hits < 2:
+        return False
+    return not (en_hits >= 1 and pt_hits == 0)
+
+
 def vaga_passa_filtros(vaga: VagaColetada) -> bool:
     """Aplica todos os filtros de negocio em sequencia."""
     return (
         eh_cargo_e_nivel_permitido(vaga)
+        and eh_vaga_em_portugues(vaga)
         and eh_regime_pj_compativel(vaga)
         and eh_vaga_publico_geral(vaga)
         and eh_candidatura_gratuita(vaga)

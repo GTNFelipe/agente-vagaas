@@ -16,8 +16,10 @@ from agente_vagas.scrapers.fontes_apis_gratuitas import (
     buscar_remotar_api,
     buscar_remoteok_api,
     buscar_remotive_api,
+    buscar_trampos_api,
     buscar_working_nomads_api,
     coletar_apis_gratuitas,
+    coletar_apis_gratuitas_br,
 )
 from tests.conftest import dns_publico_fake
 
@@ -70,6 +72,50 @@ def test_buscar_remotar_api_e_fallback_link_espacos(monkeypatch: pytest.MonkeyPa
     assert remotar[0].link == "https://remotar.com.br/job/99"
     assert remotar[0].localizacao == "100% Remoto (Brasil)"
     assert "Regime: PJ" in remotar[0].descricao
+    assert sessao.get.call_count == 2
+
+
+def test_buscar_trampos_api_e_coleta_br(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(socket, "getaddrinfo", dns_publico_fake)
+    sessao = _sessao_json(
+        {
+            "opportunities": [
+                {
+                    "id": 123,
+                    "name": "Desenvolvedor Full Stack Junior",
+                    "type_name": "Emprego",
+                    "type_slug": "emprego",
+                    "apply_url": "https://trampos.co/oportunidades/123",
+                    "hybrid": False,
+                    "city": "Rio de Janeiro",
+                    "state": "RJ",
+                    "badges": ["Remoto", "PJ"],
+                    "company": {"name": "BR Tech"},
+                },
+                {
+                    "id": 124,
+                    "name": "Dev Hibrido",
+                    "type_slug": "emprego",
+                    "hybrid": True,
+                    "company": {"name": "Hibrido Co"},
+                },
+                {
+                    "id": 125,
+                    "name": "Banco de Talentos Dev",
+                    "type_slug": "banco-talentos",
+                    "hybrid": False,
+                    "company": {"name": "Pool Co"},
+                },
+            ]
+        }
+    )
+    vagas = buscar_trampos_api(sessao=sessao)
+    assert len(vagas) == 1
+    assert vagas[0].empresa == "BR Tech"
+    assert "PJ" in vagas[0].descricao
+
+    sessao_br = _sessao_json({"data": [], "opportunities": []})
+    assert coletar_apis_gratuitas_br(sessao=sessao_br) == []
 
 
 def test_buscar_remotive_api(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -215,6 +261,8 @@ def test_coletar_apis_gratuitas_tolera_erros_e_http_nao_200(monkeypatch: pytest.
     sessao = MagicMock()
     sessao.get.side_effect = [
         MagicMock(status_code=500, headers={}),
+        MagicMock(status_code=500, headers={}),
+        requests.RequestException("timeout"),
         requests.RequestException("timeout"),
         MagicMock(status_code=200, headers={}, json=lambda: "invalido"),
         MagicMock(status_code=200, headers={}, json=lambda: {}),

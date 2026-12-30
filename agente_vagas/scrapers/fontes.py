@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from urllib.parse import quote, urljoin, urlsplit
 
 import requests
@@ -137,39 +138,46 @@ def _eh_card_programathor(classe: str | None) -> bool:
     return bool(classe and "cell-list" in classe)
 
 
-def buscar_programathor(sessao: requests.Session | None = None) -> list[VagaColetada]:
+def buscar_programathor(sessao: requests.Session | None = None, paginas: int = 2) -> list[VagaColetada]:
     """Coleta vagas remotas publicas do portal Programathor preservando badges (PJ/CLT/stack)."""
     http = sessao or criar_sessao_http(retries=1)
-    try:
-        resp = http.get("https://programathor.com.br/jobs-city/remoto", timeout=TIMEOUT_HTTP_PADRAO)
-    except requests.RequestException as exc:
-        logger.warning("Erro ao buscar Programathor: %s", exc)
-        return []
-    if resp.status_code != 200:
-        logger.warning("Programathor retornou HTTP %s.", resp.status_code)
-        return []
-    soup = BeautifulSoup(resp.content, "html.parser")
-    containers = soup.find_all("div", class_=_eh_card_programathor)
     vagas: list[VagaColetada] = []
-    for container in containers:
-        link_tag = container.find("a", href=True)
-        if not link_tag:
-            continue
-        titulo_tag = container.find("h3")
-        spans = container.find_all("span")
-        titulo = titulo_tag.get_text(strip=True) if titulo_tag else "Vaga Dev"
-        empresa = spans[0].get_text(strip=True) if spans else "Programathor Tech"
-        badges = container.get_text(separator=" | ", strip=True)
-        vagas.append(
-            VagaColetada(
-                titulo=titulo,
-                empresa=empresa,
-                link=urljoin("https://programathor.com.br", str(link_tag["href"])),
-                descricao=f"{titulo} na empresa {empresa}. Detalhes: {badges}",
-                fonte="Programathor",
-                localizacao="100% Remoto (Brasil)",
+    links_vistos: set[str] = set()
+    for pagina in range(1, max(1, paginas) + 1):
+        url = f"https://programathor.com.br/jobs-city/remoto?page={pagina}"
+        try:
+            resp = http.get(url, timeout=TIMEOUT_HTTP_PADRAO)
+        except requests.RequestException as exc:
+            logger.warning("Erro ao buscar Programathor pagina %s: %s", pagina, exc)
+            break
+        if resp.status_code != 200:
+            logger.warning("Programathor pagina %s retornou HTTP %s.", pagina, resp.status_code)
+            break
+        soup = BeautifulSoup(resp.content, "html.parser")
+        containers = soup.find_all("div", class_=_eh_card_programathor)
+        for container in containers:
+            link_tag = container.find("a", href=True)
+            if not link_tag:
+                continue
+            link = urljoin("https://programathor.com.br", str(link_tag["href"]))
+            if link in links_vistos:
+                continue
+            links_vistos.add(link)
+            titulo_tag = container.find("h3")
+            spans = container.find_all("span")
+            titulo = titulo_tag.get_text(strip=True) if titulo_tag else "Vaga Dev"
+            empresa = spans[0].get_text(strip=True) if spans else "Programathor Tech"
+            badges = container.get_text(separator=" | ", strip=True)
+            vagas.append(
+                VagaColetada(
+                    titulo=titulo,
+                    empresa=empresa,
+                    link=link,
+                    descricao=f"{titulo} na empresa {empresa}. Detalhes: {badges}",
+                    fonte="Programathor",
+                    localizacao="100% Remoto (Brasil)",
+                )
             )
-        )
     return vagas
 
 
@@ -227,6 +235,7 @@ def buscar_linkedin_publico(
     *,
     geo_id: str | None = None,
     apenas_remoto: bool = True,
+    delay_detalhe: float = 0.6,
     sessao: requests.Session | None = None,
 ) -> list[VagaColetada]:
     """Coleta vagas na API publica Guest do LinkedIn filtrando Brasil e trabalho remoto."""
@@ -251,7 +260,7 @@ def buscar_linkedin_publico(
     soup = BeautifulSoup(resp.text, "html.parser")
     vagas: list[VagaColetada] = []
     for card in soup.find_all("li")[:10]:
-        vaga = _parsear_card_linkedin(card, http, apenas_remoto=apenas_remoto)
+        vaga = _parsear_card_linkedin(card, http, delay_detalhe=delay_detalhe)
         if vaga is not None:
             vagas.append(vaga)
     return vagas
@@ -261,7 +270,7 @@ def _parsear_card_linkedin(
     card: object,
     sessao: requests.Session,
     *,
-    apenas_remoto: bool = False,
+    delay_detalhe: float = 0.0,
 ) -> VagaColetada | None:
     if not hasattr(card, "find"):
         return None
@@ -275,13 +284,13 @@ def _parsear_card_linkedin(
     titulo = str(titulo_el.get_text(strip=True))
     empresa = str(empresa_el.get_text(strip=True))
     localizacao = str(loc_el.get_text(strip=True)) if loc_el else "Brasil"
-    if apenas_remoto and "remot" not in localizacao.lower():
-        localizacao = f"100% Remoto ({localizacao})"
     link = str(link_el.get("href", "")).split("?")[0]
     descricao = f"Vaga do LinkedIn: {titulo} na empresa {empresa}. Localizacao: {localizacao}."
 
     match = re.search(r"-(\d+)$", link)
     if match:
+        if delay_detalhe > 0:
+            time.sleep(delay_detalhe)
         detalhe = _buscar_descricao_linkedin(sessao, match.group(1))
         if detalhe:
             descricao = detalhe

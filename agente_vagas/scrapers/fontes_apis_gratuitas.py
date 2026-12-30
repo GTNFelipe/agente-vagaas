@@ -16,7 +16,8 @@ from agente_vagas.dominio.modelos import VagaColetada
 
 logger = logging.getLogger(__name__)
 
-URL_REMOTAR_API = "https://api.remotar.com.br/jobs?limit=40"
+URL_REMOTAR_API = "https://api.remotar.com.br/jobs?limit=50&offset="
+URL_TRAMPOS_API = "https://trampos.co/api/v2/opportunities?category=ti"
 URL_REMOTIVE_API = "https://remotive.com/api/remote-jobs?category=software-dev&limit=30"
 URL_JOBICY_API = "https://jobicy.com/api/v2/remote-jobs?count=30&tag=developer"
 URL_HIMALAYAS_API = "https://himalayas.app/jobs/api?limit=30"
@@ -103,28 +104,78 @@ def _lista_dicts(container: object, chave: str) -> list[dict[str, object]]:
 
 
 def buscar_remotar_api(sessao: requests.Session | None = None) -> list[VagaColetada]:
-    """Coleta vagas brasileiras 100% remotas via API publica do Remotar."""
-    dados = _obter_json(sessao, URL_REMOTAR_API, "Remotar API")
+    """Coleta ate 100 vagas brasileiras 100% remotas via API publica do Remotar."""
     vagas: list[VagaColetada] = []
-    for item in _lista_dicts(dados, "data"):
-        job_id = _primeiro_texto(item, "id")
-        link = _primeiro_texto(item, "externalLink") or (f"https://remotar.com.br/job/{job_id}" if job_id else "")
+    links_vistos: set[str] = set()
+    with _sessao_segura(sessao) as http:
+        for offset in (0, 50):
+            dados = _obter_json(http, f"{URL_REMOTAR_API}{offset}", f"Remotar API (offset={offset})")
+            for item in _lista_dicts(dados, "data"):
+                job_id = _primeiro_texto(item, "id")
+                link = _primeiro_texto(item, "externalLink") or (
+                    f"https://remotar.com.br/job/{job_id}" if job_id else ""
+                )
+                if not link or link in links_vistos:
+                    continue
+                links_vistos.add(link)
+                tipo = limpar_html(_extrair_lista_str(item.get("type")), limite=120)
+                desc = _montar_descricao(
+                    ("Regime", tipo),
+                    ("", limpar_html(item.get("description"))),
+                    ("", limpar_html(item.get("jobRequirements"), limite=1200)),
+                )
+                vagas.append(
+                    VagaColetada(
+                        titulo=_primeiro_texto(item, "title", padrao="Vaga Tech"),
+                        empresa=_primeiro_texto(item, "companyDisplayName", padrao="Empresa no Remotar"),
+                        link=link,
+                        descricao=desc,
+                        fonte="Remotar API",
+                        localizacao="100% Remoto (Brasil)",
+                    )
+                )
+    return vagas
+
+
+def buscar_trampos_api(sessao: requests.Session | None = None) -> list[VagaColetada]:
+    """Coleta vagas brasileiras de TI via API publica Trampos.co v2."""
+    dados = _obter_json(sessao, URL_TRAMPOS_API, "Trampos API")
+    vagas: list[VagaColetada] = []
+    for item in _lista_dicts(dados, "opportunities"):
+        if item.get("hybrid") is True:
+            continue
+        tipo_slug = _primeiro_texto(item, "type_slug").lower()
+        if tipo_slug in {"estagio", "banco-talentos"}:
+            continue
+        link = _primeiro_texto(item, "apply_url")
+        if not link:
+            opp_id = _primeiro_texto(item, "id")
+            link = f"https://trampos.co/oportunidades/{opp_id}" if opp_id else ""
         if not link:
             continue
-        tipo = limpar_html(_extrair_lista_str(item.get("type")), limite=120)
+        company = item.get("company")
+        empresa = (
+            _primeiro_texto(company, "name", padrao="Empresa no Trampos")
+            if isinstance(company, dict)
+            else _primeiro_texto(item, "custom_company_name", padrao="Empresa no Trampos")
+        )
+        cidade = _primeiro_texto(item, "city")
+        estado = _primeiro_texto(item, "state")
+        localizacao = f"{cidade}, {estado}".strip(", ") or "Brasil"
+        badges = _extrair_lista_str(item.get("badges"))
         desc = _montar_descricao(
-            ("Regime", tipo),
-            ("", limpar_html(item.get("description"))),
-            ("", limpar_html(item.get("jobRequirements"), limite=1200)),
+            ("Tipo", _primeiro_texto(item, "type_name")),
+            ("Badges", badges),
+            ("Localizacao", localizacao),
         )
         vagas.append(
             VagaColetada(
-                titulo=_primeiro_texto(item, "title", padrao="Vaga Tech"),
-                empresa=_primeiro_texto(item, "companyDisplayName", padrao="Empresa no Remotar"),
+                titulo=_primeiro_texto(item, "name", padrao="Vaga TI"),
+                empresa=empresa,
                 link=link,
                 descricao=desc,
-                fonte="Remotar API",
-                localizacao="100% Remoto (Brasil)",
+                fonte="Trampos API",
+                localizacao=localizacao,
             )
         )
     return vagas
@@ -301,12 +352,22 @@ def buscar_working_nomads_api(sessao: requests.Session | None = None) -> list[Va
     return vagas
 
 
+def coletar_apis_gratuitas_br(sessao: requests.Session | None = None) -> list[VagaColetada]:
+    """Executa adaptadores de APIs publicas gratuitas brasileiras em portugues."""
+    vagas: list[VagaColetada] = []
+    with _sessao_segura(sessao) as http:
+        for coletor in (buscar_remotar_api, buscar_trampos_api):
+            vagas.extend(coletor(sessao=http))
+    return vagas
+
+
 def coletar_apis_gratuitas(sessao: requests.Session | None = None) -> list[VagaColetada]:
     """Executa todos os adaptadores de APIs publicas gratuitas compartilhando sessao HTTP."""
     vagas: list[VagaColetada] = []
     with _sessao_segura(sessao) as http:
         for coletor in (
             buscar_remotar_api,
+            buscar_trampos_api,
             buscar_remotive_api,
             buscar_jobicy_api,
             buscar_himalayas_api,

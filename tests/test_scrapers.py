@@ -16,6 +16,7 @@ from agente_vagas.scrapers.filtros import (
     eh_cargo_e_nivel_permitido,
     eh_regime_pj_compativel,
     eh_vaga_100_remota,
+    eh_vaga_em_portugues,
     eh_vaga_publico_geral,
     vaga_menciona_ia,
     vaga_passa_filtros,
@@ -94,7 +95,13 @@ def test_filtro_cargo_nivel_e_priorizacao_ia() -> None:
     assert eh_cargo_e_nivel_permitido(vaga.model_copy(update={"titulo": "Desenvolvedor Backend Jr/Pleno"})) is True
     assert eh_cargo_e_nivel_permitido(vaga.model_copy(update={"titulo": "Desenvolvedor PL/SQL Junior"})) is True
     assert eh_cargo_e_nivel_permitido(vaga.model_copy(update={"titulo": "Desenvolvedor Full Stack Pleno"})) is False
+    assert eh_cargo_e_nivel_permitido(vaga.model_copy(update={"titulo": "Intermediate Backend Engineer"})) is False
+    assert eh_cargo_e_nivel_permitido(vaga.model_copy(update={"titulo": "Staff Software Engineer"})) is False
     assert eh_cargo_e_nivel_permitido(vaga.model_copy(update={"titulo": "Desenvolvedor Full Stack Senior"})) is False
+    assert (
+        eh_cargo_e_nivel_permitido(vaga.model_copy(update={"titulo": "Banco de Talentos - Desenvolvedor IA PJ"}))
+        is False
+    )
     assert eh_cargo_e_nivel_permitido(vaga.model_copy(update={"titulo": "Assistente de Marketing IA Junior"})) is False
     assert eh_cargo_e_nivel_permitido(vaga.model_copy(update={"titulo": "Desenvolvedor C# .NET Junior"})) is False
     assert eh_cargo_e_nivel_permitido(vaga.model_copy(update={"titulo": "Desenvolvedor ASP.NET Junior"})) is False
@@ -115,6 +122,33 @@ def test_filtro_pcd_e_paywall() -> None:
         is False
     )
     assert eh_candidatura_gratuita(vaga.model_copy(update={"link": "https://bebee.com/job/1"})) is False
+
+
+def test_filtro_idioma_portugues() -> None:
+    vaga_pt = _vaga_base()
+    assert eh_vaga_em_portugues(vaga_pt) is True
+    vaga_en = vaga_pt.model_copy(
+        update={
+            "titulo": "Full-Stack Developer",
+            "descricao": "We're looking for a pragmatic developer. Responsibilities include APIs. Join our team!",
+        }
+    )
+    assert eh_vaga_em_portugues(vaga_en) is False
+    assert vaga_passa_filtros(vaga_en) is False
+    vaga_ingles_fluente = vaga_pt.model_copy(
+        update={"descricao": "Vaga remota PJ. Requisitos: ingles fluente para reunioes diarias."}
+    )
+    assert eh_vaga_em_portugues(vaga_ingles_fluente) is False
+    assert eh_vaga_em_portugues(vaga_pt.model_copy(update={"descricao": "Ingles: avancado."})) is False
+    assert eh_vaga_em_portugues(vaga_pt.model_copy(update={"descricao": "Fluent in English required."})) is False
+    # Titulo em ingles comum no Brasil com metadados curtos da Trampos nao deve ser descartado
+    vaga_br_titulo_en = VagaColetada(
+        titulo="Backend Engineer Junior",
+        empresa="BR Tech",
+        link="https://trampos.co/1",
+        descricao="Tipo: Emprego\nBadges: Home Office, PJ\nLocalizacao: Sao Paulo, SP",
+    )
+    assert eh_vaga_em_portugues(vaga_br_titulo_en) is True
 
 
 def test_cota_serpapi_consolida_multiplas_chaves() -> None:
@@ -273,7 +307,7 @@ def test_gerar_queries_do_perfil_e_orquestrador(
     fallback_queries = gerar_queries_do_perfil(perfil_fixture.model_copy(update={"cargos_alvo": []}))
     assert "Desenvolvedor Frontend Junior" in fallback_queries
 
-    # Deduplicacao por (titulo, empresa) mantem a copia com descricao mais longa
+    # Deduplicacao por (titulo, empresa) mantem a copia com descricao mais longa e registra alias do link
     curta = VagaColetada(titulo="Dev Python", empresa="Acme", link="https://a/1", descricao="curta")
     longa = VagaColetada(
         titulo="Dev Python",
@@ -281,7 +315,19 @@ def test_gerar_queries_do_perfil_e_orquestrador(
         link="https://b/2",
         descricao="descricao bem mais completa PJ IA",
     )
-    unicas = _deduplicar_vagas([curta, longa])
+    terceira_alias = VagaColetada(
+        titulo="Dev Python Junior",
+        empresa="Acme Corp",
+        link="https://b/2",
+        descricao="curta 3",
+    )
+    quarta_alias = VagaColetada(
+        titulo="Dev Python Junior",
+        empresa="Acme Corp",
+        link="https://c/3",
+        descricao="curta 4",
+    )
+    unicas = _deduplicar_vagas([curta, longa, terceira_alias, quarta_alias])
     assert len(unicas) == 1
     assert unicas[0].descricao == longa.descricao
 
@@ -289,8 +335,7 @@ def test_gerar_queries_do_perfil_e_orquestrador(
     monkeypatch.setattr("agente_vagas.scrapers.orquestrador.buscar_linkedin_publico", linkedin_mock)
     monkeypatch.setattr("agente_vagas.scrapers.orquestrador.buscar_programathor", lambda: [])
     monkeypatch.setattr("agente_vagas.scrapers.orquestrador.buscar_github_issues", MagicMock(return_value=[]))
-    monkeypatch.setattr("agente_vagas.scrapers.orquestrador.buscar_rss_feed", lambda: [])
-    monkeypatch.setattr("agente_vagas.scrapers.orquestrador.coletar_apis_gratuitas", lambda: [])
+    monkeypatch.setattr("agente_vagas.scrapers.orquestrador.coletar_apis_gratuitas_br", lambda: [])
 
     repo_cota = InMemoryRepositorioCotaSerpApi()
     cota = GerenciadorCotaSerpApi([], repo_cota)

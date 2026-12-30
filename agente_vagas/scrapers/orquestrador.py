@@ -16,9 +16,8 @@ from agente_vagas.scrapers.fontes import (
     buscar_google_jobs,
     buscar_linkedin_publico,
     buscar_programathor,
-    buscar_rss_feed,
 )
-from agente_vagas.scrapers.fontes_apis_gratuitas import coletar_apis_gratuitas
+from agente_vagas.scrapers.fontes_apis_gratuitas import coletar_apis_gratuitas_br
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +66,10 @@ def _deduplicar_vagas(vagas: list[VagaColetada]) -> list[VagaColetada]:
         if idx_existente is not None:
             if len(vaga.descricao) > len(unicas[idx_existente].descricao):
                 unicas[idx_existente] = vaga
+            if link_norm:
+                indice_por_link.setdefault(link_norm, idx_existente)
+            if par[0] and par[1]:
+                indice_por_par.setdefault(par, idx_existente)
             continue
 
         novo_idx = len(unicas)
@@ -115,8 +118,7 @@ class OrquestradorScraping:
 
         coletadas.extend(buscar_programathor())
         coletadas.extend(buscar_github_issues(REPOSITORIOS_GITHUB_ALVO, github_token=self._github_token))
-        coletadas.extend(buscar_rss_feed())
-        coletadas.extend(coletar_apis_gratuitas())
+        coletadas.extend(coletar_apis_gratuitas_br())
 
         unicas = _deduplicar_vagas(coletadas)
         filtradas = [vaga for vaga in unicas if vaga_passa_filtros(vaga)]
