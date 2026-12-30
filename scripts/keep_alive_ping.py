@@ -1,80 +1,85 @@
-import os
+"""Monitor Keep-Alive 24/7 para manter o bot Telegram online localmente."""
+
+from __future__ import annotations
+
+import logging
 import socket
 import subprocess
 import sys
 import time
+from pathlib import Path
 
-import requests
-from dotenv import load_dotenv
+from agente_vagas.core.config import carregar_configuracoes
+from agente_vagas.core.constantes import INTERVALO_KEEPALIVE_SEGUNDOS, PORTA_TRAVA_BOT_PADRAO
+from agente_vagas.core.logging_config import configurar_logging
+from agente_vagas.notificacoes.telegram_client import ClienteTelegram
 
-if hasattr(sys.stdout, "reconfigure"):
-    try:
-        sys.stdout.reconfigure(encoding="utf-8")
-    except Exception:
-        pass
+logger = logging.getLogger(__name__)
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-env_file = os.path.join(BASE_DIR, ".env")
-if os.path.exists(env_file):
-    load_dotenv(dotenv_path=env_file)
-else:
-    load_dotenv()
+BASE_DIR = Path(__file__).resolve().parent.parent
 
-TELEGRAM_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
-TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID")
-API_URL = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}" if TELEGRAM_TOKEN else None
-PORT_LOCK = 47891
 
-def bot_esta_rodando(port: int = PORT_LOCK) -> bool:
-    """Testa se a porta de trava do bot está ativa na máquina local."""
-    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    try:
-        sock.bind(("127.0.0.1", port))
-        sock.close()
-        return False  # Porta livre = bot NÃO está rodando
-    except OSError:
-        return True   # Porta ocupada = bot ESTÁ rodando com sucesso
+def bot_esta_rodando(porta: int = PORTA_TRAVA_BOT_PADRAO) -> bool:
+    """Verifica se a porta loopback de instancia unica esta ocupada pelo bot."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        try:
+            sock.bind(("127.0.0.1", porta))
+        except OSError:
+            return True
+    return False
 
-def disparar_ping_keepalive():
-    """
-    Monitora a cada 5 minutos (300 segundos).
-    Testa a saúde da API do Telegram e se o bot caiu, relança-o automaticamente.
-    """
-    print("🔄 [PING KEEPALIVE 24/7] Monitorando o Agente de Vagas a cada 5 minutos (300s)...")
-    
-    while True:
-        agora_str = time.strftime("%d/%m/%Y às %H:%M:%S")
-        rodando = bot_esta_rodando()
-        api_status = False
 
-        if TELEGRAM_TOKEN:
-            try:
-                res = requests.get(f"{API_URL}/getMe", timeout=10)
-                if res.status_code == 200:
-                    api_status = True
-            except Exception as e:
-                print(f"⚠️ [{agora_str}] Falha de conexão na API do Telegram: {e}")
+def _localizar_executavel_python(base_dir: Path) -> str:
+    candidatos = (
+        base_dir / ".venv" / "Scripts" / "python.exe",
+        base_dir / "venv" / "Scripts" / "python.exe",
+    )
+    for candidato in candidatos:
+        if candidato.exists():
+            return str(candidato)
+    return "python"
 
-        if rodando and api_status:
-            print(f"🟢 [{agora_str}] [PING 5M OK] Bot operante e conectado ao Telegram 24h!")
+
+def executar_ciclo_keepalive(cliente: ClienteTelegram | None, base_dir: Path = BASE_DIR) -> bool:
+    """Executa uma checagem de saude e relanca `bot.py` se necessario."""
+    rodando = bot_esta_rodando()
+    api_ok = cliente.verificar_saude() if cliente else False
+    if rodando:
+        if api_ok:
+            logger.info("[KEEPALIVE OK] Bot ativo e API Telegram responsiva.")
         else:
-            print(f"⚠️ [{agora_str}] [PING 5M ALERTA] Bot offline ou sem resposta! Relançando processo...")
-            
-            # Localiza o executável do Python correto (.venv ou venv ou sistema)
-            venv_python = os.path.join(BASE_DIR, ".venv", "Scripts", "python.exe")
-            if not os.path.exists(venv_python):
-                venv_python = os.path.join(BASE_DIR, "venv", "Scripts", "python.exe")
-            if not os.path.exists(venv_python):
-                venv_python = "python"
+            logger.warning("[KEEPALIVE ALERTA] Bot rodando localmente, mas API Telegram oscilando.")
+        return api_ok
 
-            bot_script = os.path.join(BASE_DIR, "modules", "telegram_bot.py")
-            try:
-                subprocess.Popen([venv_python, "-u", bot_script], cwd=BASE_DIR)
-                print(f"🚀 [{agora_str}] Processo do Bot relançado com sucesso!")
-            except Exception as err:
-                print(f"❌ [{agora_str}] Erro ao relançar Bot: {err}")
+    logger.warning("[KEEPALIVE ALERTA] Bot offline. Relancando bot.py...")
+    executavel = _localizar_executavel_python(base_dir)
+    bot_script = base_dir / "bot.py"
+    try:
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
+        subprocess.Popen(  # noqa: S603
+            [executavel, "-u", str(bot_script)],
+            cwd=str(base_dir),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=creationflags,
+        )
+    except OSError:
+        logger.exception("Erro ao relancar processo do bot.")
+        return False
+    logger.info("Processo do bot relancado com sucesso.")
+    return False
 
-        time.sleep(300)  # Aguarda 5 minutos para a próxima checagem
+
+def disparar_ping_keepalive() -> None:
+    """Monitora continuamente a saude do bot em intervalos regulares."""
+    configurar_logging()
+    config = carregar_configuracoes()
+    cliente = ClienteTelegram(config.telegram_bot_token) if config.telegram_bot_token else None
+    logger.info("Keep-Alive 24/7 iniciado (intervalo=%ss).", INTERVALO_KEEPALIVE_SEGUNDOS)
+    while True:
+        executar_ciclo_keepalive(cliente)
+        time.sleep(INTERVALO_KEEPALIVE_SEGUNDOS)
+
 
 if __name__ == "__main__":
     disparar_ping_keepalive()

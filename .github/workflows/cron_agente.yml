@@ -2,23 +2,22 @@ name: Executar Agente de Vagas
 
 on:
   schedule:
-    - cron: '0 11,17,23 * * *'  # Roda 3x ao dia: 08:00, 14:00 e 20:00 (Horário de Brasília)
-  workflow_dispatch:       # Permite execução manual via botão no GitHub
+    - cron: "0 11,17,23 * * *"  # 08:00, 14:00 e 20:00 (Horario de Brasilia)
+  workflow_dispatch:
 
 jobs:
   build-and-run:
     runs-on: ubuntu-22.04
-
     steps:
-      - name: Checkout Repositório
+      - name: Checkout Repositorio
         uses: actions/checkout@v4
 
-      - name: Configurar Python 3.11
+      - name: Configurar Python 3.12
         uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: "3.12"
 
-      - name: Instalar Dependências
+      - name: Instalar Dependencias
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
@@ -29,9 +28,12 @@ jobs:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          NOTIFY_EMAIL: ${{ secrets.NOTIFY_EMAIL }}
           MASTER_PROFILE_JSON: ${{ secrets.MASTER_PROFILE_JSON }}
           SERPAPI_KEY: ${{ secrets.SERPAPI_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python main.py

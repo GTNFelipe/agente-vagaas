@@ -1,0 +1,268 @@
+"""Adaptadores de coleta multicanal (Google Jobs, LinkedIn, Programathor, GitHub, RSS)."""
+
+from __future__ import annotations
+
+import logging
+import re
+from urllib.parse import quote
+
+import requests
+from bs4 import BeautifulSoup
+from defusedxml import ElementTree as ET
+from defusedxml.common import DefusedXmlException
+from serpapi import GoogleSearch
+
+from agente_vagas.core.constantes import REPOSITORIOS_GITHUB_ALVO, TIMEOUT_HTTP_PADRAO, URLS_RSS_PADRAO
+from agente_vagas.core.http_client import criar_sessao_http, obter_url_segura
+from agente_vagas.core.seguranca import ErroUrlInsegura
+from agente_vagas.dominio.modelos import VagaColetada
+
+logger = logging.getLogger(__name__)
+
+PORTAIS_PREFERENCIAIS: tuple[str, ...] = (
+    "gupy.io", "linkedin.com", "glassdoor", "smartrecruiters",
+    "greenhouse.io", "lever.co", "workable", "solides.jobs", "programathor",
+)
+
+
+def escolher_melhor_link_gratuito(apply_options: list[dict[str, object]], default_link: str) -> str:
+    """Prioriza links diretos de plataformas gratuitas."""
+    if not apply_options:
+        return default_link
+    for opt in apply_options:
+        link_opt = str(opt.get("link", "")).lower()
+        titulo_opt = str(opt.get("title", "")).lower()
+        if any(pref in link_opt or pref in titulo_opt for pref in PORTAIS_PREFERENCIAIS):
+            return str(opt.get("link", default_link))
+    return str(apply_options[0].get("link", default_link))
+
+
+def buscar_google_jobs(query: str, chaves: list[str], localizacao: str = "Brazil") -> list[VagaColetada]:
+    """Busca vagas no Google Jobs via SerpAPI com failover entre chaves sem vazar segredos."""
+    if not chaves:
+        return []
+    for indice, chave in enumerate(chaves, start=1):
+        params = {
+            "engine": "google_jobs",
+            "q": query,
+            "location": localizacao,
+            "hl": "pt",
+            "gl": "br",
+            "api_key": chave,
+        }
+        try:
+            resultados: object = GoogleSearch(params).get_dict()
+        except (requests.RequestException, ValueError, RuntimeError) as exc:
+            logger.warning("SerpAPI chave #%s falhou: %s", indice, exc)
+            continue
+
+        if not isinstance(resultados, dict) or "error" in resultados:
+            logger.warning("SerpAPI chave #%s retornou erro; tentando proxima.", indice)
+            continue
+
+        jobs = resultados.get("jobs_results")
+        if not isinstance(jobs, list):
+            return []
+        vagas: list[VagaColetada] = []
+        for job in jobs:
+            if not isinstance(job, dict):
+                continue
+            raw_opts = job.get("apply_options")
+            opts = [o for o in raw_opts if isinstance(o, dict)] if isinstance(raw_opts, list) else []
+            link = escolher_melhor_link_gratuito(opts, str(job.get("share_link", "")))
+            vagas.append(
+                VagaColetada(
+                    titulo=str(job.get("title") or "Vaga Tech"),
+                    empresa=str(job.get("company_name") or "Empresa nao informada"),
+                    link=link,
+                    descricao=str(job.get("description") or ""),
+                    fonte="Google Jobs",
+                )
+            )
+        logger.info("SerpAPI chave #%s retornou %d vaga(s).", indice, len(vagas))
+        return vagas
+    return []
+
+
+def buscar_rss_feed(
+    urls: tuple[str, ...] = URLS_RSS_PADRAO,
+    sessao: requests.Session | None = None,
+) -> list[VagaColetada]:
+    """Coleta vagas via XML nativo da biblioteca padrao (sem depender de lxml)."""
+    http = sessao or criar_sessao_http(retries=1)
+    vagas: list[VagaColetada] = []
+    for url in urls:
+        try:
+            resp = obter_url_segura(http, url, timeout=TIMEOUT_HTTP_PADRAO)
+            if resp.status_code != 200:
+                logger.warning("RSS '%s' retornou HTTP %s.", url, resp.status_code)
+                continue
+            raiz = ET.fromstring(resp.content)
+            for item in raiz.findall(".//item")[:5]:
+                titulo = (item.findtext("title") or "Vaga Tech").strip()
+                link = (item.findtext("link") or "").strip()
+                descricao = (item.findtext("description") or "").strip()
+                vagas.append(
+                    VagaColetada(
+                        titulo=titulo,
+                        empresa="Portal Remotar / Web",
+                        link=link,
+                        descricao=descricao,
+                        fonte="RSS Feed",
+                    )
+                )
+        except (ErroUrlInsegura, requests.RequestException, ET.ParseError, DefusedXmlException) as exc:
+            logger.warning("Erro ao ler RSS '%s': %s", url, exc)
+    return vagas
+
+
+def buscar_programathor(sessao: requests.Session | None = None) -> list[VagaColetada]:
+    """Coleta vagas publicas do portal Programathor."""
+    http = sessao or criar_sessao_http(retries=1)
+    try:
+        resp = http.get("https://programathor.com.br/jobs", timeout=TIMEOUT_HTTP_PADRAO)
+    except requests.RequestException as exc:
+        logger.warning("Erro ao buscar Programathor: %s", exc)
+        return []
+    if resp.status_code != 200:
+        return []
+    soup = BeautifulSoup(resp.content, "html.parser")
+    containers = soup.find_all("div", class_=lambda c: bool(c and "cell-list" in c))
+    vagas: list[VagaColetada] = []
+    for container in containers:
+        link_tag = container.find("a", href=True)
+        if not link_tag:
+            continue
+        titulo_tag = container.find("h3")
+        spans = container.find_all("span")
+        titulo = titulo_tag.get_text(strip=True) if titulo_tag else "Vaga Dev"
+        empresa = spans[0].get_text(strip=True) if spans else "Programathor Tech"
+        vagas.append(
+            VagaColetada(
+                titulo=titulo,
+                empresa=empresa,
+                link=f"https://programathor.com.br{link_tag['href']}",
+                descricao=f"{titulo} na empresa {empresa}. Vaga publica no Programathor.",
+                fonte="Programathor",
+            )
+        )
+    return vagas
+
+
+def buscar_github_issues(
+    repositorios: tuple[str, ...] = REPOSITORIOS_GITHUB_ALVO,
+    github_token: str | None = None,
+    sessao: requests.Session | None = None,
+) -> list[VagaColetada]:
+    """Coleta vagas nos repositorios alvo do GitHub suportando GITHUB_TOKEN."""
+    http = sessao or criar_sessao_http(retries=1)
+    headers: dict[str, str] = {
+        "User-Agent": "AgenteVagasBot",
+        "Accept": "application/vnd.github.v3+json",
+    }
+    if github_token:
+        headers["Authorization"] = f"Bearer {github_token}"
+
+    vagas: list[VagaColetada] = []
+    for repo in repositorios:
+        try:
+            url = f"https://api.github.com/repos/{repo}/issues"
+            resp = http.get(
+                url,
+                params={"state": "open", "per_page": "15"},
+                headers=headers,
+                timeout=TIMEOUT_HTTP_PADRAO,
+            )
+            if resp.status_code != 200:
+                logger.warning("GitHub API (%s) retornou HTTP %s.", repo, resp.status_code)
+                continue
+            issues: object = resp.json()
+            if not isinstance(issues, list):
+                continue
+            for issue in issues:
+                if not isinstance(issue, dict) or "pull_request" in issue:
+                    continue
+                titulo = str(issue.get("title") or "Vaga Dev")
+                vagas.append(
+                    VagaColetada(
+                        titulo=titulo,
+                        empresa=f"Comunidade GitHub ({repo.split('/')[0]})",
+                        link=str(issue.get("html_url") or ""),
+                        descricao=str(issue.get("body") or titulo),
+                        fonte=f"GitHub Forum ({repo})",
+                    )
+                )
+        except (requests.RequestException, ValueError) as exc:
+            logger.warning("Erro ao buscar repositorio GitHub '%s': %s", repo, exc)
+    return vagas
+
+
+def buscar_linkedin_publico(
+    keywords: str,
+    localizacao: str = "Brasil",
+    sessao: requests.Session | None = None,
+) -> list[VagaColetada]:
+    """Coleta vagas na API publica Guest do LinkedIn sem autenticacao."""
+    http = sessao or criar_sessao_http(retries=1)
+    url_busca = (
+        "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search"
+        f"?keywords={quote(keywords)}&location={quote(localizacao)}&start=0"
+    )
+    try:
+        resp = http.get(url_busca, timeout=TIMEOUT_HTTP_PADRAO)
+    except requests.RequestException as exc:
+        logger.warning("Falha ao buscar LinkedIn para '%s': %s", keywords, exc)
+        return []
+    if resp.status_code != 200:
+        return []
+    soup = BeautifulSoup(resp.text, "html.parser")
+    vagas: list[VagaColetada] = []
+    for card in soup.find_all("li")[:10]:
+        vaga = _parsear_card_linkedin(card, http)
+        if vaga is not None:
+            vagas.append(vaga)
+    return vagas
+
+
+def _parsear_card_linkedin(card: object, sessao: requests.Session) -> VagaColetada | None:
+    if not hasattr(card, "find"):
+        return None
+    titulo_el = card.find("h3", class_="base-search-card__title")
+    empresa_el = card.find("h4", class_="base-search-card__subtitle")
+    loc_el = card.find("span", class_="job-search-card__location")
+    link_el = card.find("a", class_="base-card__full-link")
+    if not (titulo_el and empresa_el and link_el):
+        return None
+
+    titulo = str(titulo_el.get_text(strip=True))
+    empresa = str(empresa_el.get_text(strip=True))
+    localizacao = str(loc_el.get_text(strip=True)) if loc_el else "Brasil"
+    link = str(link_el.get("href", "")).split("?")[0]
+    descricao = f"Vaga do LinkedIn: {titulo} na empresa {empresa}. Localizacao: {localizacao}."
+
+    match = re.search(r"-(\d+)$", link)
+    if match:
+        detalhe = _buscar_descricao_linkedin(sessao, match.group(1))
+        if detalhe:
+            descricao = detalhe
+
+    return VagaColetada(
+        titulo=titulo,
+        empresa=empresa,
+        localizacao=localizacao,
+        link=link,
+        descricao=descricao,
+        fonte="LinkedIn Public",
+    )
+
+
+def _buscar_descricao_linkedin(sessao: requests.Session, job_id: str) -> str | None:
+    try:
+        resp = sessao.get(f"https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/{job_id}", timeout=8)
+        if resp.status_code != 200:
+            return None
+        soup = BeautifulSoup(resp.text, "html.parser")
+        desc_el = soup.find("div", class_="show-more-less-html__markup")
+        return desc_el.get_text(separator="\n", strip=True) if desc_el else None
+    except requests.RequestException:
+        return None

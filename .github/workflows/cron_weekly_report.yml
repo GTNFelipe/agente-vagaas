@@ -2,31 +2,33 @@ name: Relatorio Semanal Analytics
 
 on:
   schedule:
-    - cron: '0 12 * * 0' # Roda todo domingo ao meio-dia
+    - cron: "0 12 * * 0"  # Todo domingo as 12:00 UTC (09:00 BRT)
   workflow_dispatch:
 
 jobs:
   weekly-report:
     runs-on: ubuntu-22.04
     steps:
-      - name: Checkout Repositório
+      - name: Checkout Repositorio
         uses: actions/checkout@v4
 
-      - name: Configurar Python 3.11
+      - name: Configurar Python 3.12
         uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: "3.12"
 
-      - name: Instalar Dependências
+      - name: Instalar Dependencias
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Rodar Relatório
+      - name: Rodar Relatorio Semanal
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          NOTIFY_EMAIL: ${{ secrets.NOTIFY_EMAIL }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: python weekly_report.py
