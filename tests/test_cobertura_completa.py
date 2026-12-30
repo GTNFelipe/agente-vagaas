@@ -146,6 +146,23 @@ def test_fontes_google_programathor_e_linkedin(monkeypatch: pytest.MonkeyPatch) 
     vagas_li = buscar_linkedin_publico("python", sessao=sessao)
     assert len(vagas_li) == 1
     assert vagas_li[0].descricao == "Descricao detalhada"
+    url_busca = sessao.get.call_args_list[1].args[0]
+    assert "geoId=106057199" in url_busca
+    assert "f_WT=2" in url_busca
+
+    # Quando cidade nao contem 'Remoto', filtro f_WT=2 prefixa '100% Remoto (...)'
+    html_li_sp = (
+        '<ul><li><h3 class="base-search-card__title">Dev Python</h3>'
+        '<h4 class="base-search-card__subtitle">LiCorp</h4>'
+        '<span class="job-search-card__location">São Paulo, SP</span>'
+        '<a class="base-card__full-link" href="https://linkedin.com/jobs/view/dev-99999999"></a></li></ul>'
+    )
+    sessao.get.side_effect = [
+        MagicMock(status_code=200, text=html_li_sp),
+        MagicMock(status_code=429, text=""),
+    ]
+    vagas_li_sp = buscar_linkedin_publico("python", sessao=sessao)
+    assert vagas_li_sp[0].localizacao == "100% Remoto (São Paulo, SP)"
 
 
 def test_extrator_url_linkedin_html_generico_e_status(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -188,6 +205,33 @@ def test_extrator_url_linkedin_html_generico_e_status(monkeypatch: pytest.Monkey
         content=b"<html><body>Vaga encerrada</body></html>",
     )
     assert extrator.vaga_ainda_ativa("https://empresa.com/vagas/abc") is False
+
+    # Rate-limit / anti-bot / 5xx / authwall nao devem descartar vaga como encerrada
+    for codigo_transitorio in (401, 403, 429, 503):
+        sessao.get.return_value = MagicMock(
+            status_code=codigo_transitorio,
+            headers={},
+            url="https://www.linkedin.com/jobs/view/123",
+            content=b"",
+        )
+        assert extrator.vaga_ainda_ativa("https://www.linkedin.com/jobs/view/123") is True
+
+    sessao.get.return_value = MagicMock(
+        status_code=200,
+        headers={},
+        url="https://www.linkedin.com/authwall?trk=guest",
+        content=b"<html><body>Sign in</body></html>",
+    )
+    assert extrator.vaga_ainda_ativa("https://www.linkedin.com/jobs/view/123") is True
+
+    for codigo_fechado in (404, 410):
+        sessao.get.return_value = MagicMock(
+            status_code=codigo_fechado,
+            headers={},
+            url="https://empresa.com/vagas/404",
+            content=b"",
+        )
+        assert extrator.vaga_ainda_ativa("https://empresa.com/vagas/404") is False
 
 
 def test_comandos_telegram_foto_historico_vaga_e_buscar(
@@ -321,8 +365,10 @@ def test_cliente_telegram_erros_409_json_invalido_e_anexo_ok(tmp_path: Path) -> 
     assert cliente.enviar_documento("999", arquivo) is False
 
 
-def test_bootstrap_logging_e_relatorio_diario_cli(monkeypatch: pytest.MonkeyPatch) -> None:
-    configurar_logging()
+def test_bootstrap_logging_e_relatorio_diario_cli(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    log_path = tmp_path / "logs" / "bot.log"
+    configurar_logging(arquivo_log=log_path)
+    assert log_path.exists()
     resetar_cliente_supabase()
     monkeypatch.setattr("agente_vagas.bootstrap.obter_cliente_supabase", MagicMock(return_value=MagicMock()))
     monkeypatch.setattr(

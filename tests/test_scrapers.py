@@ -260,8 +260,8 @@ def test_gerar_queries_do_perfil_e_orquestrador(
     orq = OrquestradorScraping([], cota)
     assert orq.coletar_todas_fontes(perfil_fixture) == []
     chamadas_linkedin = [call.kwargs["keywords"] for call in linkedin_mock.call_args_list]
-    assert chamadas_linkedin[-1] == "Desenvolvedor Junior IA PJ Remoto"
-    assert all(kw.endswith("Remoto") for kw in chamadas_linkedin)
+    assert chamadas_linkedin[-1] == "Desenvolvedor Junior IA PJ"
+    assert chamadas_linkedin[:-1] == queries
 
     # Cobre branch autorizado da SerpAPI e priorizacao de vagas com IA
     vaga_sem_ia = VagaColetada(

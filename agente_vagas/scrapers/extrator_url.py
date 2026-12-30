@@ -231,9 +231,22 @@ class ExtratorUrlService:
             logger.warning("Nao foi possivel checar status da vaga (%s): %s", url, exc)
             return True
 
+        if resp.status_code in {404, 410}:
+            return False
+        if resp.status_code in {401, 403, 429} or resp.status_code >= 500:
+            logger.info(
+                "Validacao HTTP %s (rate-limit/anti-bot/instabilidade) para '%s'; mantendo como ativa.",
+                resp.status_code,
+                url,
+            )
+            return True
         if resp.status_code >= 400:
             return False
-        partes_url = [p for p in resp.url.lower().replace("https://", "").replace("http://", "").split("/") if p]
+        url_final_lower = resp.url.lower()
+        if "authwall" in url_final_lower or "/login" in url_final_lower:
+            logger.info("Redirect para login/authwall em '%s'; mantendo vaga como ativa.", url)
+            return True
+        partes_url = [p for p in url_final_lower.replace("https://", "").replace("http://", "").split("/") if p]
         if len(partes_url) <= 1:
             return False
 

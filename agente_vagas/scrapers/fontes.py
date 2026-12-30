@@ -201,16 +201,24 @@ def buscar_github_issues(
     return vagas
 
 
+LINKEDIN_GEOID_BRASIL = "106057199"
+LINKEDIN_FILTRO_REMOTO = "2"
+
+
 def buscar_linkedin_publico(
     keywords: str,
-    localizacao: str = "Brasil",
+    localizacao: str = "Brazil",
+    *,
+    geo_id: str = LINKEDIN_GEOID_BRASIL,
+    apenas_remoto: bool = True,
     sessao: requests.Session | None = None,
 ) -> list[VagaColetada]:
-    """Coleta vagas na API publica Guest do LinkedIn sem autenticacao."""
+    """Coleta vagas na API publica Guest do LinkedIn filtrando Brasil e trabalho remoto."""
     http = sessao or criar_sessao_http(retries=1)
+    filtro_remoto = f"&f_WT={LINKEDIN_FILTRO_REMOTO}" if apenas_remoto else ""
     url_busca = (
         "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search"
-        f"?keywords={quote(keywords)}&location={quote(localizacao)}&start=0"
+        f"?keywords={quote(keywords)}&location={quote(localizacao)}&geoId={quote(geo_id)}{filtro_remoto}&start=0"
     )
     try:
         resp = http.get(url_busca, timeout=TIMEOUT_HTTP_PADRAO)
@@ -222,13 +230,18 @@ def buscar_linkedin_publico(
     soup = BeautifulSoup(resp.text, "html.parser")
     vagas: list[VagaColetada] = []
     for card in soup.find_all("li")[:10]:
-        vaga = _parsear_card_linkedin(card, http)
+        vaga = _parsear_card_linkedin(card, http, apenas_remoto=apenas_remoto)
         if vaga is not None:
             vagas.append(vaga)
     return vagas
 
 
-def _parsear_card_linkedin(card: object, sessao: requests.Session) -> VagaColetada | None:
+def _parsear_card_linkedin(
+    card: object,
+    sessao: requests.Session,
+    *,
+    apenas_remoto: bool = False,
+) -> VagaColetada | None:
     if not hasattr(card, "find"):
         return None
     titulo_el = card.find("h3", class_="base-search-card__title")
@@ -241,6 +254,8 @@ def _parsear_card_linkedin(card: object, sessao: requests.Session) -> VagaColeta
     titulo = str(titulo_el.get_text(strip=True))
     empresa = str(empresa_el.get_text(strip=True))
     localizacao = str(loc_el.get_text(strip=True)) if loc_el else "Brasil"
+    if apenas_remoto and "remot" not in localizacao.lower():
+        localizacao = f"100% Remoto ({localizacao})"
     link = str(link_el.get("href", "")).split("?")[0]
     descricao = f"Vaga do LinkedIn: {titulo} na empresa {empresa}. Localizacao: {localizacao}."
 

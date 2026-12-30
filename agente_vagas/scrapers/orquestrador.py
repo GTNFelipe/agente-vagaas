@@ -21,8 +21,7 @@ from agente_vagas.scrapers.fontes import (
 logger = logging.getLogger(__name__)
 
 SUFIXO_BUSCA_GOOGLE = "PJ Remoto"
-SUFIXO_BUSCA_LINKEDIN = "Remoto"
-QUERY_EXTRA_IA_LINKEDIN = "Desenvolvedor Junior IA PJ Remoto"
+QUERY_EXTRA_IA_LINKEDIN = "Desenvolvedor Junior IA PJ"
 
 QUERIES_FALLBACK: tuple[str, ...] = (
     "Desenvolvedor Full Stack Junior",
@@ -79,7 +78,7 @@ class OrquestradorScraping:
             logger.info("SerpAPI pulada (uso hoje: %d/%d).", buscas_hoje, limite_diario)
 
         for query in queries:
-            coletadas.extend(buscar_linkedin_publico(keywords=f"{query} {SUFIXO_BUSCA_LINKEDIN}"))
+            coletadas.extend(buscar_linkedin_publico(keywords=query))
         coletadas.extend(buscar_linkedin_publico(keywords=QUERY_EXTRA_IA_LINKEDIN))
 
         coletadas.extend(buscar_programathor())
