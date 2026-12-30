@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import socket
 from unittest.mock import MagicMock
 
+import pytest
 import requests
 
 from agente_vagas.scrapers.fontes_apis_gratuitas import (
@@ -17,45 +19,63 @@ from agente_vagas.scrapers.fontes_apis_gratuitas import (
     buscar_working_nomads_api,
     coletar_apis_gratuitas,
 )
+from tests.conftest import dns_publico_fake
 
 
-def test_localizacao_aceita_brasil() -> None:
-    assert _localizacao_aceita_brasil("") is True
-    assert _localizacao_aceita_brasil("Worldwide") is True
-    assert _localizacao_aceita_brasil("LATAM") is True
-    assert _localizacao_aceita_brasil("Brazil") is True
-    assert _localizacao_aceita_brasil("Americas / Europe") is True
-    assert _localizacao_aceita_brasil("USA Only") is False
-    assert _localizacao_aceita_brasil("United Kingdom") is False
-    assert _localizacao_aceita_brasil("Berlin, Germany") is False
-
-
-def test_adaptadores_apis_gratuitas_parseiam_e_filtram_localizacao() -> None:
+def _sessao_json(payload: object) -> MagicMock:
     sessao = MagicMock()
+    sessao.get.return_value = MagicMock(status_code=200, headers={}, json=lambda: payload)
+    return sessao
 
-    sessao.get.return_value = MagicMock(
-        status_code=200,
-        json=lambda: {
+
+@pytest.mark.parametrize(
+    ("localizacao", "esperado"),
+    [
+        ("", True),
+        ("Worldwide", True),
+        ("LATAM", True),
+        ("Brazil", True),
+        ("Americas / EU", True),
+        ("EU", False),
+        ("Remote - EU", False),
+        ("USA Only", False),
+        ("US/Canada", False),
+        ("United Kingdom", False),
+        ("Berlin, Germany", False),
+    ],
+)
+def test_localizacao_aceita_brasil(localizacao: str, esperado: bool) -> None:
+    assert _localizacao_aceita_brasil(localizacao) is esperado
+
+
+def test_buscar_remotar_api_e_fallback_link_espacos(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(socket, "getaddrinfo", dns_publico_fake)
+    sessao = _sessao_json(
+        {
             "data": [
                 {
                     "id": 99,
                     "title": "Desenvolvedor Backend Junior",
                     "companyDisplayName": "BrCorp",
-                    "externalLink": "https://brcorp.io/vaga/99",
-                    "type": "PJ",
+                    "externalLink": "   ",
+                    "type": ["PJ"],
                     "description": "<p>Python e IA</p>",
                     "jobRequirements": "<p>TypeScript</p>",
                 }
             ]
-        },
+        }
     )
     remotar = buscar_remotar_api(sessao=sessao)
-    assert len(remotar) == 1 and remotar[0].localizacao == "100% Remoto (Brasil)"
+    assert len(remotar) == 1
+    assert remotar[0].link == "https://remotar.com.br/job/99"
+    assert remotar[0].localizacao == "100% Remoto (Brasil)"
     assert "Regime: PJ" in remotar[0].descricao
 
-    sessao.get.return_value = MagicMock(
-        status_code=200,
-        json=lambda: {
+
+def test_buscar_remotive_api(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(socket, "getaddrinfo", dns_publico_fake)
+    sessao = _sessao_json(
+        {
             "jobs": [
                 {
                     "title": "Full Stack Dev",
@@ -73,14 +93,16 @@ def test_adaptadores_apis_gratuitas_parseiam_e_filtram_localizacao() -> None:
                     "candidate_required_location": "USA Only",
                 },
             ]
-        },
+        }
     )
-    remotive = buscar_remotive_api(sessao=sessao)
-    assert len(remotive) == 1 and remotive[0].empresa == "GlobalCo"
+    vagas = buscar_remotive_api(sessao=sessao)
+    assert len(vagas) == 1 and vagas[0].empresa == "GlobalCo"
 
-    sessao.get.return_value = MagicMock(
-        status_code=200,
-        json=lambda: {
+
+def test_buscar_jobicy_api(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(socket, "getaddrinfo", dns_publico_fake)
+    sessao = _sessao_json(
+        {
             "jobs": [
                 {
                     "jobTitle": "Junior Python Dev",
@@ -92,13 +114,15 @@ def test_adaptadores_apis_gratuitas_parseiam_e_filtram_localizacao() -> None:
                     "jobDescription": "<p>Python API</p>",
                 }
             ]
-        },
+        }
     )
     assert len(buscar_jobicy_api(sessao=sessao)) == 1
 
-    sessao.get.return_value = MagicMock(
-        status_code=200,
-        json=lambda: {
+
+def test_buscar_himalayas_api(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(socket, "getaddrinfo", dns_publico_fake)
+    sessao = _sessao_json(
+        {
             "jobs": [
                 {
                     "title": "AI Engineer",
@@ -110,13 +134,15 @@ def test_adaptadores_apis_gratuitas_parseiam_e_filtram_localizacao() -> None:
                     "excerpt": "Build AI agents",
                 }
             ]
-        },
+        }
     )
     assert len(buscar_himalayas_api(sessao=sessao)) == 1
 
-    sessao.get.return_value = MagicMock(
-        status_code=200,
-        json=lambda: [
+
+def test_buscar_remoteok_api_sem_header_legal(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(socket, "getaddrinfo", dns_publico_fake)
+    sessao = _sessao_json(
+        [
             {"legal": "header"},
             {
                 "position": "Junior Dev",
@@ -126,13 +152,27 @@ def test_adaptadores_apis_gratuitas_parseiam_e_filtram_localizacao() -> None:
                 "tags": ["python"],
                 "description": "<p>Remote</p>",
             },
-        ],
+        ]
     )
     assert len(buscar_remoteok_api(sessao=sessao)) == 1
 
-    sessao.get.return_value = MagicMock(
-        status_code=200,
-        json=lambda: {
+    sessao_sem_legal = _sessao_json(
+        [
+            {
+                "position": "Junior Dev 2",
+                "company": "RokCo2",
+                "apply_url": "https://remoteok.com/l/2",
+                "location": "Worldwide",
+            }
+        ]
+    )
+    assert len(buscar_remoteok_api(sessao=sessao_sem_legal)) == 1
+
+
+def test_buscar_arbeitnow_api(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(socket, "getaddrinfo", dns_publico_fake)
+    sessao = _sessao_json(
+        {
             "data": [
                 {
                     "title": "Backend Junior",
@@ -144,15 +184,17 @@ def test_adaptadores_apis_gratuitas_parseiam_e_filtram_localizacao() -> None:
                     "job_types": ["contract"],
                     "description": "<p>Remote</p>",
                 },
-                {"title": "Onsite Dev", "remote": False, "location": "Berlin, Germany"},
+                {"title": "Onsite Dev", "remote": False, "url": "https://a/2", "location": "Berlin, Germany"},
             ]
-        },
+        }
     )
     assert len(buscar_arbeitnow_api(sessao=sessao)) == 1
 
-    sessao.get.return_value = MagicMock(
-        status_code=200,
-        json=lambda: [
+
+def test_buscar_working_nomads_api(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(socket, "getaddrinfo", dns_publico_fake)
+    sessao = _sessao_json(
+        [
             {
                 "title": "Software Engineer",
                 "company_name": "WnCo",
@@ -162,21 +204,22 @@ def test_adaptadores_apis_gratuitas_parseiam_e_filtram_localizacao() -> None:
                 "tags": "python, ai",
                 "description": "<p>Remote</p>",
             },
-            {"title": "Sales Rep", "category_name": "Sales", "location": "Anywhere"},
-        ],
+            {"title": "Sales Rep", "category_name": "Sales", "url": "https://w/2", "location": "Anywhere"},
+        ]
     )
     assert len(buscar_working_nomads_api(sessao=sessao)) == 1
 
 
-def test_coletar_apis_gratuitas_tolera_erros_e_http_nao_200() -> None:
+def test_coletar_apis_gratuitas_tolera_erros_e_http_nao_200(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(socket, "getaddrinfo", dns_publico_fake)
     sessao = MagicMock()
     sessao.get.side_effect = [
-        MagicMock(status_code=500),
+        MagicMock(status_code=500, headers={}),
         requests.RequestException("timeout"),
-        MagicMock(status_code=200, json=lambda: "invalido"),
-        MagicMock(status_code=200, json=lambda: {}),
-        MagicMock(status_code=200, json=lambda: "invalido"),
-        MagicMock(status_code=200, json=lambda: {}),
-        MagicMock(status_code=200, json=lambda: []),
+        MagicMock(status_code=200, headers={}, json=lambda: "invalido"),
+        MagicMock(status_code=200, headers={}, json=lambda: {}),
+        MagicMock(status_code=200, headers={}, json=lambda: "invalido"),
+        MagicMock(status_code=200, headers={}, json=lambda: {}),
+        MagicMock(status_code=200, headers={}, json=lambda: []),
     ]
     assert coletar_apis_gratuitas(sessao=sessao) == []

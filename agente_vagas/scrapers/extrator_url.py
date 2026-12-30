@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from urllib.parse import urlsplit
 
 import requests
 from bs4 import BeautifulSoup, Tag
@@ -233,7 +234,7 @@ class ExtratorUrlService:
 
         if resp.status_code in {404, 410}:
             return False
-        if resp.status_code in {401, 403, 429} or resp.status_code >= 500:
+        if resp.status_code in {401, 403, 408, 429} or resp.status_code >= 500:
             logger.info(
                 "Validacao HTTP %s (rate-limit/anti-bot/instabilidade) para '%s'; mantendo como ativa.",
                 resp.status_code,
@@ -243,7 +244,8 @@ class ExtratorUrlService:
         if resp.status_code >= 400:
             return False
         url_final_lower = resp.url.lower()
-        if "authwall" in url_final_lower or "/login" in url_final_lower:
+        caminho_final = urlsplit(url_final_lower).path
+        if any(rota in caminho_final for rota in ("/authwall", "/login", "/uas/login", "/checkpoint/")):
             logger.info("Redirect para login/authwall em '%s'; mantendo vaga como ativa.", url)
             return True
         partes_url = [p for p in url_final_lower.replace("https://", "").replace("http://", "").split("/") if p]

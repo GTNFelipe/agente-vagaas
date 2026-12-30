@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
-from urllib.parse import quote
+from urllib.parse import quote, urljoin, urlsplit
 
 import requests
 from bs4 import BeautifulSoup
@@ -16,8 +16,13 @@ from agente_vagas.core.constantes import REPOSITORIOS_GITHUB_ALVO, TIMEOUT_HTTP_
 from agente_vagas.core.http_client import criar_sessao_http, obter_url_segura
 from agente_vagas.core.seguranca import ErroUrlInsegura
 from agente_vagas.dominio.modelos import VagaColetada
+from agente_vagas.scrapers.fontes_apis_gratuitas import limpar_html
 
 logger = logging.getLogger(__name__)
+
+LINKEDIN_GEOID_BRASIL = "106057199"
+LINKEDIN_FILTRO_REMOTO = "2"
+HOSTS_RSS_REMOTO: frozenset[str] = frozenset({"weworkremotely.com", "remotar.com.br"})
 
 PORTAIS_PREFERENCIAIS: tuple[str, ...] = (
     "gupy.io", "linkedin.com", "glassdoor", "smartrecruiters",
@@ -97,19 +102,22 @@ def buscar_rss_feed(
             if resp.status_code != 200:
                 logger.warning("RSS '%s' retornou HTTP %s.", url, resp.status_code)
                 continue
+            partes_url = urlsplit(url.lower())
+            host_rss = (partes_url.hostname or "").removeprefix("www.")
+            eh_wwr = host_rss == "weworkremotely.com"
+            eh_feed_remoto = host_rss in HOSTS_RSS_REMOTO or "/remote" in partes_url.path
             raiz = ET.fromstring(resp.content)
             for item in raiz.findall(".//item")[:15]:
                 titulo_bruto = (item.findtext("title") or "Vaga Tech").strip()
                 empresa = "Portal Remoto / RSS"
                 titulo = titulo_bruto
-                if ": " in titulo_bruto:
+                if eh_wwr and ": " in titulo_bruto:
                     possivel_empresa, possivel_titulo = titulo_bruto.split(": ", 1)
                     if possivel_empresa.strip() and possivel_titulo.strip():
                         empresa = possivel_empresa.strip()
                         titulo = possivel_titulo.strip()
                 link = (item.findtext("link") or "").strip()
-                desc_bruta = (item.findtext("description") or "").strip()
-                descricao = BeautifulSoup(desc_bruta, "html.parser").get_text(separator="\n", strip=True)[:3500]
+                descricao = limpar_html(item.findtext("description"))
                 vagas.append(
                     VagaColetada(
                         titulo=titulo,
@@ -117,7 +125,7 @@ def buscar_rss_feed(
                         link=link,
                         descricao=descricao,
                         fonte="RSS Feed",
-                        localizacao="100% Remoto" if "remote" in url.lower() else "",
+                        localizacao="100% Remoto" if eh_feed_remoto else "",
                     )
                 )
         except (ErroUrlInsegura, requests.RequestException, ET.ParseError, DefusedXmlException) as exc:
@@ -156,7 +164,7 @@ def buscar_programathor(sessao: requests.Session | None = None) -> list[VagaCole
             VagaColetada(
                 titulo=titulo,
                 empresa=empresa,
-                link=f"https://programathor.com.br{link_tag['href']}",
+                link=urljoin("https://programathor.com.br", str(link_tag["href"])),
                 descricao=f"{titulo} na empresa {empresa}. Detalhes: {badges}",
                 fonte="Programathor",
                 localizacao="100% Remoto (Brasil)",
@@ -213,24 +221,24 @@ def buscar_github_issues(
     return vagas
 
 
-LINKEDIN_GEOID_BRASIL = "106057199"
-LINKEDIN_FILTRO_REMOTO = "2"
-
-
 def buscar_linkedin_publico(
     keywords: str,
     localizacao: str = "Brazil",
     *,
-    geo_id: str = LINKEDIN_GEOID_BRASIL,
+    geo_id: str | None = None,
     apenas_remoto: bool = True,
     sessao: requests.Session | None = None,
 ) -> list[VagaColetada]:
     """Coleta vagas na API publica Guest do LinkedIn filtrando Brasil e trabalho remoto."""
     http = sessao or criar_sessao_http(retries=1)
+    geo_efetivo = geo_id
+    if geo_efetivo is None and localizacao.strip().lower() in {"brazil", "brasil"}:
+        geo_efetivo = LINKEDIN_GEOID_BRASIL
+    param_geo = f"&geoId={quote(geo_efetivo)}" if geo_efetivo else ""
     filtro_remoto = f"&f_WT={LINKEDIN_FILTRO_REMOTO}" if apenas_remoto else ""
     url_busca = (
         "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search"
-        f"?keywords={quote(keywords)}&location={quote(localizacao)}&geoId={quote(geo_id)}{filtro_remoto}&start=0"
+        f"?keywords={quote(keywords)}&location={quote(localizacao)}{param_geo}{filtro_remoto}&start=0"
     )
     try:
         resp = http.get(url_busca, timeout=TIMEOUT_HTTP_PADRAO)

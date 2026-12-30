@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import logging
 import re
+from contextlib import AbstractContextManager, nullcontext
 
 import requests
 from bs4 import BeautifulSoup
 
 from agente_vagas.core.constantes import TIMEOUT_HTTP_PADRAO
-from agente_vagas.core.http_client import criar_sessao_http
+from agente_vagas.core.http_client import criar_sessao_http, obter_url_segura
+from agente_vagas.core.seguranca import ErroUrlInsegura
 from agente_vagas.dominio.modelos import VagaColetada
 
 logger = logging.getLogger(__name__)
@@ -27,7 +29,7 @@ PADRAO_ACEITA_BRASIL = re.compile(
     re.IGNORECASE,
 )
 PADRAO_RESTRITO_FORA = re.compile(
-    r"\b(u\.?s\.?a?\.?|united\s+states|europe|eu\s+only|uk|united\s+kingdom|canada|"
+    r"\b(u\.?s\.?a?\.?|united\s+states|europe|eu|uk|united\s+kingdom|canada|"
     r"germany|berlin|munich|france|spain|netherlands|australia|india|emea|apac|north\s+america)\b",
     re.IGNORECASE,
 )
@@ -37,11 +39,11 @@ PADRAO_CATEGORIA_DEV = re.compile(
 )
 
 
-def _limpar_html(bruto: object, limite: int = 3500) -> str:
+def limpar_html(bruto: object, limite: int = 3500) -> str:
+    """Remove marcacao HTML e trunca o texto resultante com seguranca."""
     if not isinstance(bruto, str) or not bruto.strip():
         return ""
-    texto = BeautifulSoup(bruto, "html.parser").get_text(separator="\n", strip=True)
-    return texto[:limite]
+    return BeautifulSoup(bruto, "html.parser").get_text(separator="\n", strip=True)[:limite]
 
 
 def _localizacao_aceita_brasil(localizacao: str) -> bool:
@@ -51,14 +53,21 @@ def _localizacao_aceita_brasil(localizacao: str) -> bool:
     return not PADRAO_RESTRITO_FORA.search(limpa)
 
 
-def _obter_json(sessao: requests.Session, url: str, fonte: str) -> object | None:
+def _sessao_segura(sessao: requests.Session | None) -> AbstractContextManager[requests.Session]:
+    if sessao is not None:
+        return nullcontext(sessao)
+    return criar_sessao_http(retries=1)
+
+
+def _obter_json(sessao: requests.Session | None, url: str, fonte: str) -> object | None:
     try:
-        resp = sessao.get(url, timeout=TIMEOUT_HTTP_PADRAO)
+        with _sessao_segura(sessao) as http:
+            resp = obter_url_segura(http, url, timeout=TIMEOUT_HTTP_PADRAO)
         if resp.status_code != 200:
             logger.warning("%s retornou HTTP %s.", fonte, resp.status_code)
             return None
         payload: object = resp.json()
-    except (requests.RequestException, ValueError) as exc:
+    except (ErroUrlInsegura, requests.RequestException, ValueError) as exc:
         logger.warning("Erro ao consultar %s: %s", fonte, exc)
         return None
     else:
@@ -69,6 +78,19 @@ def _extrair_lista_str(valor: object) -> str:
     if isinstance(valor, list):
         return ", ".join(str(item).strip() for item in valor if str(item).strip())
     return str(valor).strip() if valor else ""
+
+
+def _primeiro_texto(item: dict[str, object], *chaves: str, padrao: str = "") -> str:
+    for chave in chaves:
+        bruto = item.get(chave)
+        limpo = _extrair_lista_str(bruto)
+        if limpo:
+            return limpo
+    return padrao
+
+
+def _montar_descricao(*blocos: tuple[str, str]) -> str:
+    return "\n".join(f"{rotulo}: {valor}" if rotulo else valor for rotulo, valor in blocos if valor)
 
 
 def _lista_dicts(container: object, chave: str) -> list[dict[str, object]]:
@@ -82,21 +104,25 @@ def _lista_dicts(container: object, chave: str) -> list[dict[str, object]]:
 
 def buscar_remotar_api(sessao: requests.Session | None = None) -> list[VagaColetada]:
     """Coleta vagas brasileiras 100% remotas via API publica do Remotar."""
-    dados = _obter_json(sessao or criar_sessao_http(retries=1), URL_REMOTAR_API, "Remotar API")
+    dados = _obter_json(sessao, URL_REMOTAR_API, "Remotar API")
     vagas: list[VagaColetada] = []
     for item in _lista_dicts(dados, "data"):
-        job_id = str(item.get("id") or "").strip()
-        link = str(item.get("externalLink") or (f"https://remotar.com.br/job/{job_id}" if job_id else "")).strip()
-        tipo = _limpar_html(item.get("type"), limite=120)
-        descricao = _limpar_html(item.get("description"))
-        requisitos = _limpar_html(item.get("jobRequirements"), limite=1200)
-        detalhes = "\n".join(b for b in (f"Regime: {tipo}" if tipo else "", descricao, requisitos) if b)
+        job_id = _primeiro_texto(item, "id")
+        link = _primeiro_texto(item, "externalLink") or (f"https://remotar.com.br/job/{job_id}" if job_id else "")
+        if not link:
+            continue
+        tipo = limpar_html(_extrair_lista_str(item.get("type")), limite=120)
+        desc = _montar_descricao(
+            ("Regime", tipo),
+            ("", limpar_html(item.get("description"))),
+            ("", limpar_html(item.get("jobRequirements"), limite=1200)),
+        )
         vagas.append(
             VagaColetada(
-                titulo=str(item.get("title") or "Vaga Tech").strip(),
-                empresa=str(item.get("companyDisplayName") or "Empresa no Remotar").strip(),
+                titulo=_primeiro_texto(item, "title", padrao="Vaga Tech"),
+                empresa=_primeiro_texto(item, "companyDisplayName", padrao="Empresa no Remotar"),
                 link=link,
-                descricao=detalhes,
+                descricao=desc,
                 fonte="Remotar API",
                 localizacao="100% Remoto (Brasil)",
             )
@@ -106,22 +132,24 @@ def buscar_remotar_api(sessao: requests.Session | None = None) -> list[VagaColet
 
 def buscar_remotive_api(sessao: requests.Session | None = None) -> list[VagaColetada]:
     """Coleta vagas remotas internacionais de desenvolvimento via Remotive."""
-    dados = _obter_json(sessao or criar_sessao_http(retries=1), URL_REMOTIVE_API, "Remotive API")
+    dados = _obter_json(sessao, URL_REMOTIVE_API, "Remotive API")
     vagas: list[VagaColetada] = []
     for item in _lista_dicts(dados, "jobs"):
-        loc = str(item.get("candidate_required_location") or "Worldwide").strip()
-        if not _localizacao_aceita_brasil(loc):
+        link = _primeiro_texto(item, "url")
+        loc = _primeiro_texto(item, "candidate_required_location", padrao="Worldwide")
+        if not link or not _localizacao_aceita_brasil(loc):
             continue
-        tags = _extrair_lista_str(item.get("tags"))
-        tipo = str(item.get("job_type") or "").strip()
-        desc = _limpar_html(item.get("description"))
-        partes = [b for b in (f"Tipo: {tipo}" if tipo else "", f"Tags: {tags}" if tags else "", desc) if b]
+        desc = _montar_descricao(
+            ("Tipo", _primeiro_texto(item, "job_type")),
+            ("Tags", _extrair_lista_str(item.get("tags"))),
+            ("", limpar_html(item.get("description"))),
+        )
         vagas.append(
             VagaColetada(
-                titulo=str(item.get("title") or "Software Developer").strip(),
-                empresa=str(item.get("company_name") or "Remotive Company").strip(),
-                link=str(item.get("url") or "").strip(),
-                descricao="\n".join(partes),
+                titulo=_primeiro_texto(item, "title", padrao="Software Developer"),
+                empresa=_primeiro_texto(item, "company_name", padrao="Remotive Company"),
+                link=link,
+                descricao=desc,
                 fonte="Remotive API",
                 localizacao=f"Remote ({loc})",
             )
@@ -131,22 +159,24 @@ def buscar_remotive_api(sessao: requests.Session | None = None) -> list[VagaCole
 
 def buscar_jobicy_api(sessao: requests.Session | None = None) -> list[VagaColetada]:
     """Coleta vagas remotas de desenvolvimento via Jobicy API v2."""
-    dados = _obter_json(sessao or criar_sessao_http(retries=1), URL_JOBICY_API, "Jobicy API")
+    dados = _obter_json(sessao, URL_JOBICY_API, "Jobicy API")
     vagas: list[VagaColetada] = []
     for item in _lista_dicts(dados, "jobs"):
-        loc = str(item.get("jobGeo") or "Worldwide").strip()
-        if not _localizacao_aceita_brasil(loc):
+        link = _primeiro_texto(item, "url")
+        loc = _primeiro_texto(item, "jobGeo", padrao="Worldwide")
+        if not link or not _localizacao_aceita_brasil(loc):
             continue
-        nivel = str(item.get("jobLevel") or "").strip()
-        tipo = _extrair_lista_str(item.get("jobType"))
-        desc = _limpar_html(item.get("jobDescription") or item.get("jobExcerpt"))
-        partes = [b for b in (f"Tipo: {tipo}" if tipo else "", f"Nivel: {nivel}" if nivel else "", desc) if b]
+        desc = _montar_descricao(
+            ("Tipo", _extrair_lista_str(item.get("jobType"))),
+            ("Nivel", _primeiro_texto(item, "jobLevel")),
+            ("", limpar_html(item.get("jobDescription") or item.get("jobExcerpt"))),
+        )
         vagas.append(
             VagaColetada(
-                titulo=str(item.get("jobTitle") or "Developer").strip(),
-                empresa=str(item.get("companyName") or "Jobicy Company").strip(),
-                link=str(item.get("url") or "").strip(),
-                descricao="\n".join(partes),
+                titulo=_primeiro_texto(item, "jobTitle", padrao="Developer"),
+                empresa=_primeiro_texto(item, "companyName", padrao="Jobicy Company"),
+                link=link,
+                descricao=desc,
                 fonte="Jobicy API",
                 localizacao=f"Remote ({loc})",
             )
@@ -156,22 +186,24 @@ def buscar_jobicy_api(sessao: requests.Session | None = None) -> list[VagaColeta
 
 def buscar_himalayas_api(sessao: requests.Session | None = None) -> list[VagaColetada]:
     """Coleta vagas remotas via Himalayas public API."""
-    dados = _obter_json(sessao or criar_sessao_http(retries=1), URL_HIMALAYAS_API, "Himalayas API")
+    dados = _obter_json(sessao, URL_HIMALAYAS_API, "Himalayas API")
     vagas: list[VagaColetada] = []
     for item in _lista_dicts(dados, "jobs"):
+        link = _primeiro_texto(item, "applicationLink", "guid")
         loc = _extrair_lista_str(item.get("locationRestrictions")) or "Worldwide"
-        if not _localizacao_aceita_brasil(loc):
+        if not link or not _localizacao_aceita_brasil(loc):
             continue
-        tipo = str(item.get("employmentType") or "").strip()
-        nivel = _extrair_lista_str(item.get("seniority"))
-        desc = _limpar_html(item.get("description") or item.get("excerpt"))
-        partes = [b for b in (f"Tipo: {tipo}" if tipo else "", f"Senioridade: {nivel}" if nivel else "", desc) if b]
+        desc = _montar_descricao(
+            ("Tipo", _primeiro_texto(item, "employmentType")),
+            ("Senioridade", _extrair_lista_str(item.get("seniority"))),
+            ("", limpar_html(item.get("description") or item.get("excerpt"))),
+        )
         vagas.append(
             VagaColetada(
-                titulo=str(item.get("title") or "Tech Role").strip(),
-                empresa=str(item.get("companyName") or "Himalayas Company").strip(),
-                link=str(item.get("applicationLink") or item.get("guid") or "").strip(),
-                descricao="\n".join(partes),
+                titulo=_primeiro_texto(item, "title", padrao="Tech Role"),
+                empresa=_primeiro_texto(item, "companyName", padrao="Himalayas Company"),
+                link=link,
+                descricao=desc,
                 fonte="Himalayas API",
                 localizacao=f"Remote ({loc})",
             )
@@ -181,25 +213,27 @@ def buscar_himalayas_api(sessao: requests.Session | None = None) -> list[VagaCol
 
 def buscar_remoteok_api(sessao: requests.Session | None = None) -> list[VagaColetada]:
     """Coleta vagas remotas globais via RemoteOK JSON API."""
-    dados = _obter_json(sessao or criar_sessao_http(retries=1), URL_REMOTEOK_API, "RemoteOK API")
+    dados = _obter_json(sessao, URL_REMOTEOK_API, "RemoteOK API")
     if not isinstance(dados, list):
         return []
     vagas: list[VagaColetada] = []
-    for item in dados[1:31]:
-        if not isinstance(item, dict):
+    for item in dados[:31]:
+        if not isinstance(item, dict) or ("legal" in item and "position" not in item):
             continue
-        loc = str(item.get("location") or "Worldwide").strip()
-        if not _localizacao_aceita_brasil(loc):
+        link = _primeiro_texto(item, "apply_url", "url")
+        loc = _primeiro_texto(item, "location", padrao="Worldwide")
+        if not link or not _localizacao_aceita_brasil(loc):
             continue
-        tags = _extrair_lista_str(item.get("tags"))
-        desc = _limpar_html(item.get("description"))
-        partes = [b for b in (f"Tags: {tags}" if tags else "", desc) if b]
+        desc = _montar_descricao(
+            ("Tags", _extrair_lista_str(item.get("tags"))),
+            ("", limpar_html(item.get("description"))),
+        )
         vagas.append(
             VagaColetada(
-                titulo=str(item.get("position") or "Developer").strip(),
-                empresa=str(item.get("company") or "RemoteOK Company").strip(),
-                link=str(item.get("apply_url") or item.get("url") or "").strip(),
-                descricao="\n".join(partes),
+                titulo=_primeiro_texto(item, "position", padrao="Developer"),
+                empresa=_primeiro_texto(item, "company", padrao="RemoteOK Company"),
+                link=link,
+                descricao=desc,
                 fonte="RemoteOK API",
                 localizacao=f"Remote ({loc})",
             )
@@ -209,24 +243,24 @@ def buscar_remoteok_api(sessao: requests.Session | None = None) -> list[VagaCole
 
 def buscar_arbeitnow_api(sessao: requests.Session | None = None) -> list[VagaColetada]:
     """Coleta vagas remotas via Arbeitnow public API."""
-    dados = _obter_json(sessao or criar_sessao_http(retries=1), URL_ARBEITNOW_API, "Arbeitnow API")
+    dados = _obter_json(sessao, URL_ARBEITNOW_API, "Arbeitnow API")
     vagas: list[VagaColetada] = []
     for item in _lista_dicts(dados, "data")[:40]:
-        if item.get("remote") is not True:
+        link = _primeiro_texto(item, "url")
+        loc = _primeiro_texto(item, "location", padrao="Remote")
+        if item.get("remote") is not True or not link or not _localizacao_aceita_brasil(loc):
             continue
-        loc = str(item.get("location") or "Remote").strip()
-        if not _localizacao_aceita_brasil(loc):
-            continue
-        tags = _extrair_lista_str(item.get("tags"))
-        tipos = _extrair_lista_str(item.get("job_types"))
-        desc = _limpar_html(item.get("description"))
-        partes = [b for b in (f"Tipo: {tipos}" if tipos else "", f"Tags: {tags}" if tags else "", desc) if b]
+        desc = _montar_descricao(
+            ("Tipo", _extrair_lista_str(item.get("job_types"))),
+            ("Tags", _extrair_lista_str(item.get("tags"))),
+            ("", limpar_html(item.get("description"))),
+        )
         vagas.append(
             VagaColetada(
-                titulo=str(item.get("title") or "Developer").strip(),
-                empresa=str(item.get("company_name") or "Arbeitnow Company").strip(),
-                link=str(item.get("url") or "").strip(),
-                descricao="\n".join(partes),
+                titulo=_primeiro_texto(item, "title", padrao="Developer"),
+                empresa=_primeiro_texto(item, "company_name", padrao="Arbeitnow Company"),
+                link=link,
+                descricao=desc,
                 fonte="Arbeitnow API",
                 localizacao=f"Remote ({loc})",
             )
@@ -236,28 +270,30 @@ def buscar_arbeitnow_api(sessao: requests.Session | None = None) -> list[VagaCol
 
 def buscar_working_nomads_api(sessao: requests.Session | None = None) -> list[VagaColetada]:
     """Coleta vagas remotas de desenvolvimento via Working Nomads exposed API."""
-    dados = _obter_json(sessao or criar_sessao_http(retries=1), URL_WORKING_NOMADS_API, "Working Nomads API")
+    dados = _obter_json(sessao, URL_WORKING_NOMADS_API, "Working Nomads API")
     if not isinstance(dados, list):
         return []
     vagas: list[VagaColetada] = []
     for item in dados[:40]:
         if not isinstance(item, dict):
             continue
-        categoria = str(item.get("category_name") or "")
-        if categoria and not PADRAO_CATEGORIA_DEV.search(categoria):
+        categoria = _primeiro_texto(item, "category_name")
+        link = _primeiro_texto(item, "url")
+        loc = _primeiro_texto(item, "location", padrao="Anywhere")
+        if not link or (categoria and not PADRAO_CATEGORIA_DEV.search(categoria)):
             continue
-        loc = str(item.get("location") or "Anywhere").strip()
         if not _localizacao_aceita_brasil(loc):
             continue
-        tags = _extrair_lista_str(item.get("tags"))
-        desc = _limpar_html(item.get("description"))
-        partes = [b for b in (f"Tags: {tags}" if tags else "", desc) if b]
+        desc = _montar_descricao(
+            ("Tags", _extrair_lista_str(item.get("tags"))),
+            ("", limpar_html(item.get("description"))),
+        )
         vagas.append(
             VagaColetada(
-                titulo=str(item.get("title") or "Developer").strip(),
-                empresa=str(item.get("company_name") or "Working Nomads Company").strip(),
-                link=str(item.get("url") or "").strip(),
-                descricao="\n".join(partes),
+                titulo=_primeiro_texto(item, "title", padrao="Developer"),
+                empresa=_primeiro_texto(item, "company_name", padrao="Working Nomads Company"),
+                link=link,
+                descricao=desc,
                 fonte="Working Nomads API",
                 localizacao=f"Remote ({loc})",
             )
@@ -267,16 +303,16 @@ def buscar_working_nomads_api(sessao: requests.Session | None = None) -> list[Va
 
 def coletar_apis_gratuitas(sessao: requests.Session | None = None) -> list[VagaColetada]:
     """Executa todos os adaptadores de APIs publicas gratuitas compartilhando sessao HTTP."""
-    http = sessao or criar_sessao_http(retries=1)
     vagas: list[VagaColetada] = []
-    for coletor in (
-        buscar_remotar_api,
-        buscar_remotive_api,
-        buscar_jobicy_api,
-        buscar_himalayas_api,
-        buscar_remoteok_api,
-        buscar_arbeitnow_api,
-        buscar_working_nomads_api,
-    ):
-        vagas.extend(coletor(sessao=http))
+    with _sessao_segura(sessao) as http:
+        for coletor in (
+            buscar_remotar_api,
+            buscar_remotive_api,
+            buscar_jobicy_api,
+            buscar_himalayas_api,
+            buscar_remoteok_api,
+            buscar_arbeitnow_api,
+            buscar_working_nomads_api,
+        ):
+            vagas.extend(coletor(sessao=http))
     return vagas

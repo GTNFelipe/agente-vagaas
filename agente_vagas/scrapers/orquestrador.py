@@ -28,6 +28,7 @@ QUERY_EXTRA_IA_LINKEDIN = "Desenvolvedor Junior IA PJ"
 QUERIES_FALLBACK: tuple[str, ...] = (
     "Desenvolvedor Full Stack Junior",
     "Desenvolvedor Backend Junior",
+    "Desenvolvedor Frontend Junior",
     "Engenheiro de Software Junior",
     "Desenvolvedor Python Junior",
     "AI Engineer Junior",
@@ -50,22 +51,30 @@ def gerar_queries_do_perfil(perfil: PerfilCandidato) -> list[str]:
 
 
 def _deduplicar_vagas(vagas: list[VagaColetada]) -> list[VagaColetada]:
-    """Remove duplicatas em memoria entre fontes por link normalizado ou (titulo, empresa)."""
-    links_vistos: set[str] = set()
-    pares_vistos: set[tuple[str, str]] = set()
+    """Remove duplicatas em memoria mantendo a copia com descricao mais rica."""
+    indice_por_link: dict[str, int] = {}
+    indice_por_par: dict[tuple[str, str], int] = {}
     unicas: list[VagaColetada] = []
     for vaga in vagas:
         link_norm = normalizar_url(vaga.link)
         par = (normalizar_texto(vaga.titulo), normalizar_texto(vaga.empresa))
-        if link_norm and link_norm in links_vistos:
+        idx_existente: int | None = None
+        if link_norm and link_norm in indice_por_link:
+            idx_existente = indice_por_link[link_norm]
+        elif par[0] and par[1] and par in indice_por_par:
+            idx_existente = indice_por_par[par]
+
+        if idx_existente is not None:
+            if len(vaga.descricao) > len(unicas[idx_existente].descricao):
+                unicas[idx_existente] = vaga
             continue
-        if par[0] and par[1] and par in pares_vistos:
-            continue
-        if link_norm:
-            links_vistos.add(link_norm)
-        if par[0] and par[1]:
-            pares_vistos.add(par)
+
+        novo_idx = len(unicas)
         unicas.append(vaga)
+        if link_norm:
+            indice_por_link[link_norm] = novo_idx
+        if par[0] and par[1]:
+            indice_por_par[par] = novo_idx
     return unicas
 
 
@@ -82,22 +91,23 @@ class OrquestradorScraping:
         self._gerenciador_cota = gerenciador_cota
         self._github_token = github_token
 
+    def _coletar_google_jobs(self, queries: list[str]) -> list[VagaColetada]:
+        permitido, buscas_hoje, limite_diario = self._gerenciador_cota.pode_executar_busca_hoje()
+        if not permitido:
+            logger.info("SerpAPI pulada (uso hoje: %d/%d).", buscas_hoje, limite_diario)
+            return []
+        dia_ano = hoje_brasilia().timetuple().tm_yday
+        query_google = f"{queries[dia_ano % len(queries)]} {SUFIXO_BUSCA_GOOGLE}"
+        logger.info("SerpAPI autorizada (%d/%d hoje). Query: '%s'.", buscas_hoje + 1, limite_diario, query_google)
+        vagas_google = buscar_google_jobs(query_google, self._chaves_serpapi)
+        if vagas_google:
+            self._gerenciador_cota.registrar_busca_executada()
+        return vagas_google
+
     def coletar_todas_fontes(self, perfil: PerfilCandidato) -> list[VagaColetada]:
         """Executa coleta em todas as fontes e retorna apenas vagas elegiveis."""
         queries = gerar_queries_do_perfil(perfil)
-        coletadas: list[VagaColetada] = []
-
-        permitido, buscas_hoje, limite_diario = self._gerenciador_cota.pode_executar_busca_hoje()
-        if permitido:
-            dia_ano = hoje_brasilia().timetuple().tm_yday
-            query_google = f"{queries[dia_ano % len(queries)]} {SUFIXO_BUSCA_GOOGLE}"
-            logger.info("SerpAPI autorizada (%d/%d hoje). Query: '%s'.", buscas_hoje + 1, limite_diario, query_google)
-            vagas_google = buscar_google_jobs(query_google, self._chaves_serpapi)
-            if vagas_google:
-                coletadas.extend(vagas_google)
-                self._gerenciador_cota.registrar_busca_executada()
-        else:
-            logger.info("SerpAPI pulada (uso hoje: %d/%d).", buscas_hoje, limite_diario)
+        coletadas: list[VagaColetada] = self._coletar_google_jobs(queries)
 
         for query in queries:
             coletadas.extend(buscar_linkedin_publico(keywords=query))

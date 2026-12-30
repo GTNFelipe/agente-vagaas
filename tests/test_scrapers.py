@@ -20,8 +20,13 @@ from agente_vagas.scrapers.filtros import (
     vaga_menciona_ia,
     vaga_passa_filtros,
 )
-from agente_vagas.scrapers.fontes import buscar_github_issues, buscar_rss_feed
-from agente_vagas.scrapers.orquestrador import OrquestradorScraping, gerar_queries_do_perfil
+from agente_vagas.scrapers.fontes import (
+    buscar_github_issues,
+    buscar_linkedin_publico,
+    buscar_programathor,
+    buscar_rss_feed,
+)
+from agente_vagas.scrapers.orquestrador import OrquestradorScraping, _deduplicar_vagas, gerar_queries_do_perfil
 from tests.conftest import InMemoryRepositorioCotaSerpApi, dns_publico_fake
 
 
@@ -220,6 +225,23 @@ def test_buscar_rss_stdlib_e_github_com_token(monkeypatch: pytest.MonkeyPatch) -
     assert vagas_rss[0].titulo == "Dev Backend Junior"
     assert buscar_rss_feed(("http://127.0.0.1/feed.xml",), sessao=sessao) == []
 
+    xml_wwr = (
+        b"<rss><channel><item>"
+        b"<title>Acme Corp: Junior Full Stack Developer</title>"
+        b"<link>https://weworkremotely.com/remote-jobs/1</link>"
+        b"<description>&lt;p&gt;Remote React&lt;/p&gt;</description>"
+        b"</item></channel></rss>"
+    )
+    sessao.get.return_value = MagicMock(status_code=200, headers={}, content=xml_wwr)
+    vagas_wwr = buscar_rss_feed(("https://weworkremotely.com/categories/remote-programming-jobs.rss",), sessao=sessao)
+    assert vagas_wwr[0].empresa == "Acme Corp"
+    assert vagas_wwr[0].titulo == "Junior Full Stack Developer"
+    assert vagas_wwr[0].localizacao == "100% Remoto"
+
+    sessao.get.return_value = MagicMock(status_code=503, headers={})
+    assert buscar_programathor(sessao=sessao) == []
+    assert buscar_linkedin_publico("python", sessao=sessao) == []
+
     xml_malicioso = b'<!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><rss><item>&xxe;</item></rss>'
     sessao.get.return_value = MagicMock(status_code=200, content=xml_malicioso)
     assert buscar_rss_feed(("https://remotar.com.br/feed/",), sessao=sessao) == []
@@ -248,6 +270,20 @@ def test_gerar_queries_do_perfil_e_orquestrador(
     queries = gerar_queries_do_perfil(perfil_fixture)
     assert "Desenvolvedor Full Stack Junior" in queries
     assert "Desenvolvedor Backend Junior" in queries
+    fallback_queries = gerar_queries_do_perfil(perfil_fixture.model_copy(update={"cargos_alvo": []}))
+    assert "Desenvolvedor Frontend Junior" in fallback_queries
+
+    # Deduplicacao por (titulo, empresa) mantem a copia com descricao mais longa
+    curta = VagaColetada(titulo="Dev Python", empresa="Acme", link="https://a/1", descricao="curta")
+    longa = VagaColetada(
+        titulo="Dev Python",
+        empresa="Acme",
+        link="https://b/2",
+        descricao="descricao bem mais completa PJ IA",
+    )
+    unicas = _deduplicar_vagas([curta, longa])
+    assert len(unicas) == 1
+    assert unicas[0].descricao == longa.descricao
 
     linkedin_mock = MagicMock(return_value=[])
     monkeypatch.setattr("agente_vagas.scrapers.orquestrador.buscar_linkedin_publico", linkedin_mock)

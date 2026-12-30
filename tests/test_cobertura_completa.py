@@ -208,8 +208,8 @@ def test_extrator_url_linkedin_html_generico_e_status(monkeypatch: pytest.Monkey
     )
     assert extrator.vaga_ainda_ativa("https://empresa.com/vagas/abc") is False
 
-    # Rate-limit / anti-bot / 5xx / authwall nao devem descartar vaga como encerrada
-    for codigo_transitorio in (401, 403, 429, 503):
+    # Rate-limit / anti-bot / timeout / 5xx / authwall / checkpoint nao devem descartar vaga como encerrada
+    for codigo_transitorio in (401, 403, 408, 429, 503):
         sessao.get.return_value = MagicMock(
             status_code=codigo_transitorio,
             headers={},
@@ -218,15 +218,19 @@ def test_extrator_url_linkedin_html_generico_e_status(monkeypatch: pytest.Monkey
         )
         assert extrator.vaga_ainda_ativa("https://www.linkedin.com/jobs/view/123") is True
 
-    sessao.get.return_value = MagicMock(
-        status_code=200,
-        headers={},
-        url="https://www.linkedin.com/authwall?trk=guest",
-        content=b"<html><body>Sign in</body></html>",
-    )
-    assert extrator.vaga_ainda_ativa("https://www.linkedin.com/jobs/view/123") is True
+    for url_wall in (
+        "https://www.linkedin.com/authwall?trk=guest",
+        "https://www.linkedin.com/checkpoint/lg/sign-in-submit",
+    ):
+        sessao.get.return_value = MagicMock(
+            status_code=200,
+            headers={},
+            url=url_wall,
+            content=b"<html><body>Sign in</body></html>",
+        )
+        assert extrator.vaga_ainda_ativa("https://www.linkedin.com/jobs/view/123") is True
 
-    for codigo_fechado in (404, 410):
+    for codigo_fechado in (400, 404, 410):
         sessao.get.return_value = MagicMock(
             status_code=codigo_fechado,
             headers={},
@@ -373,8 +377,16 @@ def test_bootstrap_logging_e_relatorio_diario_cli(monkeypatch: pytest.MonkeyPatc
 
     log_path = tmp_path / "logs" / "bot.log"
     configurar_logging(arquivo_log=log_path)
+    configurar_logging(arquivo_log=log_path)
     try:
         assert log_path.exists()
+        root_logger = logging.getLogger()
+        matches = [
+            h
+            for h in root_logger.handlers
+            if isinstance(h, RotatingFileHandler) and Path(h.baseFilename).resolve() == log_path.resolve()
+        ]
+        assert len(matches) == 1
     finally:
         root_logger = logging.getLogger()
         for handler in list(root_logger.handlers):
