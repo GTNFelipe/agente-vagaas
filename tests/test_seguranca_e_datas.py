@@ -33,7 +33,7 @@ from agente_vagas.core.seguranca import (
 )
 from agente_vagas.dominio.modelos import AnaliseIA
 from agente_vagas.dominio.perfil_loader import carregar_perfil_base
-from tests.conftest import ConfiguracoesTeste
+from tests.conftest import ConfiguracoesTeste, dns_privado_fake, dns_publico_fake
 
 
 @pytest.mark.parametrize(
@@ -59,33 +59,21 @@ def test_validar_url_publica_bloqueia_ssrf(url_insegura: str) -> None:
 
 
 def test_validar_url_publica_permite_ip_publico(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        socket,
-        "getaddrinfo",
-        lambda *_args, **_kwargs: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))],
-    )
+    monkeypatch.setattr(socket, "getaddrinfo", dns_publico_fake)
     assert validar_url_publica("https://example.com/vaga") == "https://example.com/vaga"
 
 
 def test_validar_url_publica_bloqueia_dns_para_ip_privado(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        socket,
-        "getaddrinfo",
-        lambda *_args, **_kwargs: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 80))],
-    )
+    monkeypatch.setattr(socket, "getaddrinfo", dns_privado_fake)
     with pytest.raises(ErroUrlInsegura):
         validar_url_publica("https://evil.example.com/")
 
 
 def test_obter_url_segura_bloqueia_redirect_para_metadata(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        socket,
-        "getaddrinfo",
-        lambda host, *_args, **_kwargs: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))],
-    )
+    monkeypatch.setattr(socket, "getaddrinfo", dns_publico_fake)
     sessao = criar_sessao_http(retries=0)
     resp_redirect = MagicMock(status_code=302, headers={"Location": "http://169.254.169.254/latest/meta-data/"})
-    monkeypatch.setattr(sessao, "get", lambda *_a, **_kw: resp_redirect)
+    monkeypatch.setattr(sessao, "get", MagicMock(return_value=resp_redirect))
 
     with pytest.raises(ErroUrlInsegura):
         obter_url_segura(sessao, "https://example.com/start")
@@ -95,11 +83,7 @@ def test_obter_url_segura_bloqueia_redirect_para_metadata(monkeypatch: pytest.Mo
 def test_conexao_http_segura_fixa_ip_validado_e_bloqueia_privado(monkeypatch: pytest.MonkeyPatch) -> None:
     chamadas_ip: list[tuple[str, int]] = []
 
-    monkeypatch.setattr(
-        socket,
-        "getaddrinfo",
-        lambda *_args, **_kwargs: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 80))],
-    )
+    monkeypatch.setattr(socket, "getaddrinfo", dns_publico_fake)
 
     def _fake_create_connection(address: tuple[str, int], *_args: object, **_kwargs: object) -> MagicMock:
         chamadas_ip.append(address)
@@ -110,24 +94,16 @@ def test_conexao_http_segura_fixa_ip_validado_e_bloqueia_privado(monkeypatch: py
     conn._new_conn()
     assert chamadas_ip == [("93.184.216.34", 80)]
 
-    monkeypatch.setattr(
-        socket,
-        "getaddrinfo",
-        lambda *_args, **_kwargs: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 80))],
-    )
+    monkeypatch.setattr(socket, "getaddrinfo", dns_privado_fake)
     with pytest.raises(ErroUrlInsegura):
         conn._new_conn()
 
 
 def test_obter_url_segura_retorna_200(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        socket,
-        "getaddrinfo",
-        lambda *_args, **_kwargs: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))],
-    )
+    monkeypatch.setattr(socket, "getaddrinfo", dns_publico_fake)
     sessao = criar_sessao_http(retries=0)
     resp_ok = MagicMock(status_code=200, headers={}, url="https://example.com/ok")
-    monkeypatch.setattr(sessao, "get", lambda *_a, **_kw: resp_ok)
+    monkeypatch.setattr(sessao, "get", MagicMock(return_value=resp_ok))
 
     assert obter_url_segura(sessao, "https://example.com/ok").status_code == 200
 

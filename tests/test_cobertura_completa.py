@@ -42,6 +42,7 @@ from tests.conftest import (
     InMemoryRepositorioCotaSerpApi,
     InMemoryRepositorioVagas,
     ProvedorIAFake,
+    dns_publico_fake,
 )
 
 
@@ -148,11 +149,7 @@ def test_fontes_google_programathor_e_linkedin(monkeypatch: pytest.MonkeyPatch) 
 
 
 def test_extrator_url_linkedin_html_generico_e_status(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        socket,
-        "getaddrinfo",
-        lambda *_args, **_kwargs: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))],
-    )
+    monkeypatch.setattr(socket, "getaddrinfo", dns_publico_fake)
     sessao = MagicMock()
     extrator = ExtratorUrlService(sessao=sessao)
 
@@ -327,8 +324,11 @@ def test_cliente_telegram_erros_409_json_invalido_e_anexo_ok(tmp_path: Path) -> 
 def test_bootstrap_logging_e_relatorio_diario_cli(monkeypatch: pytest.MonkeyPatch) -> None:
     configurar_logging()
     resetar_cliente_supabase()
-    monkeypatch.setattr("agente_vagas.bootstrap.obter_cliente_supabase", lambda _cfg: MagicMock())
-    monkeypatch.setattr("agente_vagas.casos_uso.relatorio_diario_cli.obter_cliente_supabase", lambda _cfg: MagicMock())
+    monkeypatch.setattr("agente_vagas.bootstrap.obter_cliente_supabase", MagicMock(return_value=MagicMock()))
+    monkeypatch.setattr(
+        "agente_vagas.casos_uso.relatorio_diario_cli.obter_cliente_supabase",
+        MagicMock(return_value=MagicMock()),
+    )
     monkeypatch.setattr(
         "agente_vagas.casos_uso.relatorio_diario_cli.carregar_configuracoes",
         lambda: ConfiguracoesTeste(
@@ -341,11 +341,11 @@ def test_bootstrap_logging_e_relatorio_diario_cli(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr("agente_vagas.casos_uso.relatorio_diario_cli.ClienteTelegram", MagicMock())
     monkeypatch.setattr(
         "agente_vagas.casos_uso.relatorio_diario_cli.SupabaseRepositorioVagas",
-        lambda _c: InMemoryRepositorioVagas(),
+        MagicMock(return_value=InMemoryRepositorioVagas()),
     )
     monkeypatch.setattr(
         "agente_vagas.casos_uso.relatorio_diario_cli.SupabaseRepositorioCotaSerpApi",
-        lambda _c: InMemoryRepositorioCotaSerpApi(),
+        MagicMock(return_value=InMemoryRepositorioCotaSerpApi()),
     )
 
     cfg = ConfiguracoesTeste(
@@ -426,7 +426,7 @@ def test_polling_loop_recupera_erros(monkeypatch: pytest.MonkeyPatch) -> None:
     telegram_mock = MagicMock()
     polling = BotTelegramPolling(telegram_mock, MagicMock(), porta_trava=0)
     monkeypatch.setattr(polling, "_iniciar_heartbeat", lambda: None)
-    monkeypatch.setattr("agente_vagas.telegram.polling.time.sleep", lambda _s: None)
+    monkeypatch.setattr("agente_vagas.telegram.polling.time.sleep", MagicMock(return_value=None))
     monkeypatch.setattr(
         polling,
         "executar_ciclo",

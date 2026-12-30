@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import socket
 from datetime import date, datetime
 
 import pytest
@@ -30,6 +31,16 @@ class ConfiguracoesTeste(ConfiguracoesApp):
     """Configuracao isolada de testes que ignora arquivo `.env` local."""
 
     model_config = SettingsConfigDict(env_file=None, extra="ignore", case_sensitive=False)
+
+
+def dns_publico_fake(*_args: object, **_kwargs: object) -> list[tuple[object, ...]]:
+    """Fake tipado de `socket.getaddrinfo` retornando IP publico."""
+    return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))]
+
+
+def dns_privado_fake(*_args: object, **_kwargs: object) -> list[tuple[object, ...]]:
+    """Fake tipado de `socket.getaddrinfo` retornando IP de loopback."""
+    return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 80))]
 
 
 class InMemoryRepositorioVagas:

@@ -22,7 +22,7 @@ from agente_vagas.scrapers.filtros import (
 )
 from agente_vagas.scrapers.fontes import buscar_github_issues, buscar_rss_feed
 from agente_vagas.scrapers.orquestrador import OrquestradorScraping, gerar_queries_do_perfil
-from tests.conftest import InMemoryRepositorioCotaSerpApi
+from tests.conftest import InMemoryRepositorioCotaSerpApi, dns_publico_fake
 
 
 def _vaga_base() -> VagaColetada:
@@ -148,11 +148,7 @@ def test_cota_serpapi_consolida_multiplas_chaves() -> None:
 
 
 def test_extrator_url_json_ld_gupy_e_ssrf(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        socket,
-        "getaddrinfo",
-        lambda *_args, **_kwargs: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))],
-    )
+    monkeypatch.setattr(socket, "getaddrinfo", dns_publico_fake)
     sessao = MagicMock()
     extrator = ExtratorUrlService(sessao=sessao)
 
@@ -209,11 +205,7 @@ def test_extrator_url_json_ld_gupy_e_ssrf(monkeypatch: pytest.MonkeyPatch) -> No
 
 
 def test_buscar_rss_stdlib_e_github_com_token(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        socket,
-        "getaddrinfo",
-        lambda *_args, **_kwargs: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))],
-    )
+    monkeypatch.setattr(socket, "getaddrinfo", dns_publico_fake)
     xml_rss = (
         b"<rss><channel><item>"
         b"<title>Dev Backend Junior</title>"
@@ -260,7 +252,7 @@ def test_gerar_queries_do_perfil_e_orquestrador(
     linkedin_mock = MagicMock(return_value=[])
     monkeypatch.setattr("agente_vagas.scrapers.orquestrador.buscar_linkedin_publico", linkedin_mock)
     monkeypatch.setattr("agente_vagas.scrapers.orquestrador.buscar_programathor", lambda: [])
-    monkeypatch.setattr("agente_vagas.scrapers.orquestrador.buscar_github_issues", lambda *_a, **_kw: [])
+    monkeypatch.setattr("agente_vagas.scrapers.orquestrador.buscar_github_issues", MagicMock(return_value=[]))
     monkeypatch.setattr("agente_vagas.scrapers.orquestrador.buscar_rss_feed", lambda: [])
 
     repo_cota = InMemoryRepositorioCotaSerpApi()
@@ -300,11 +292,7 @@ def test_gerar_queries_do_perfil_e_orquestrador(
 
 
 def test_extrair_email_profundo_respeita_contexto_rh(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        socket,
-        "getaddrinfo",
-        lambda *_args, **_kwargs: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))],
-    )
+    monkeypatch.setattr(socket, "getaddrinfo", dns_publico_fake)
     sessao = MagicMock()
     extrator = ExtratorUrlService(sessao=sessao)
 

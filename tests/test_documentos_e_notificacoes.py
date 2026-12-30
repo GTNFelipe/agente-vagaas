@@ -68,7 +68,10 @@ def test_email_sender_escapa_html_e_usa_perfil_real(
     cm_mock = MagicMock()
     cm_mock.__enter__.return_value = smtp_mock
     cm_mock.__exit__.return_value = False
-    monkeypatch.setattr("agente_vagas.notificacoes.email_sender.smtplib.SMTP_SSL", lambda *_a, **_kw: cm_mock)
+    monkeypatch.setattr(
+        "agente_vagas.notificacoes.email_sender.smtplib.SMTP_SSL",
+        MagicMock(return_value=cm_mock),
+    )
 
     pdf = tmp_path / "cv.pdf"
     pdf.write_bytes(b"%PDF-1.4 fake")

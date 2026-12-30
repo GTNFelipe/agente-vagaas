@@ -116,6 +116,10 @@ def buscar_rss_feed(
     return vagas
 
 
+def _eh_card_programathor(classe: str | None) -> bool:
+    return bool(classe and "cell-list" in classe)
+
+
 def buscar_programathor(sessao: requests.Session | None = None) -> list[VagaColetada]:
     """Coleta vagas publicas do portal Programathor."""
     http = sessao or criar_sessao_http(retries=1)
@@ -127,7 +131,7 @@ def buscar_programathor(sessao: requests.Session | None = None) -> list[VagaCole
     if resp.status_code != 200:
         return []
     soup = BeautifulSoup(resp.content, "html.parser")
-    containers = soup.find_all("div", class_=lambda c: bool(c and "cell-list" in c))
+    containers = soup.find_all("div", class_=_eh_card_programathor)
     vagas: list[VagaColetada] = []
     for container in containers:
         link_tag = container.find("a", href=True)
